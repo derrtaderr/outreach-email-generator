@@ -45,8 +45,8 @@ produce something worth looking at.
 One entry point. A terminal in a fresh clone.
 
 ```
-git clone https://github.com/derrtaderr/fact-checked-outreach.git
-cd fact-checked-outreach
+git clone https://github.com/derrtaderr/outreach-email-generator.git
+cd outreach-email-generator
 npm test
 node bin/signal-desk.mjs run
 ```
