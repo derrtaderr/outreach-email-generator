@@ -30,7 +30,7 @@ function lead(overrides = {}) {
     draft,
     draft_hash,
     gate: { violations: [], rules_run: [] },
-    queue: { autonomy_enabled: false, owner: 'ae-round-robin', draft_hash },
+    queue: { approval: 'per-draft', owner: 'ae-round-robin', draft_hash },
     approval: {
       draft_hash,
       lead_id: 'lead-abc123456789',
@@ -48,7 +48,8 @@ function makeCtx(handoffConfig = { adapter: 'dry-run-json' }) {
     ledger: new Ledger(),
     clock: fixtureClock({ start: '2026-03-01T09:00:00.000Z', stepMs: 1000 }),
     fetch: recordedFetcher({}),
-    config: { mode: 'fixture', handoff: handoffConfig },
+    // Per-draft approval. System approval at handoff is in test/system-approval.test.mjs.
+    config: { mode: 'fixture', queue: { approval: 'per-draft' }, handoff: handoffConfig },
     run_id: 'run-test',
   });
 }

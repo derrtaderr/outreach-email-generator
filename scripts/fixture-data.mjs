@@ -401,12 +401,35 @@ const people = {
 // cannot tell which half a response came from, which is the same arrangement rubric.json has.
 const recordings = { ...companySources, ...people };
 
+// --- expected outcomes ------------------------------------------------------------------
+//
+// What each signal must end as before the queue: PASS for a draft that passes every check, or the reason
+// code it is refused with. `approve-system` compares the fixture batch against this, so a hostile
+// fixture that gets through blocks the approval as surely as a good one that is refused.
+const expected = {
+  '0001-acme.json': 'PASS',
+  '0002-northwind.json': 'PASS',
+  '0003-tiny.json': 'BELOW_ROUTING_FLOOR',
+  '0004-globex.json': 'PASS',
+  '9001-malformed-webhook.json': 'MALFORMED_PAYLOAD',
+  '9002-duplicate-signal.json': 'DUPLICATE_SIGNAL',
+  '9003-pii-in-enrichment.json': 'PII_IN_BODY',
+  '9004-rubric-failure.json': 'RUBRIC_FAILED',
+  '9005-ungrounded-prose.json': 'UNGROUNDED_PROSE_CLAIM',
+  '9006-same-contact-new-id.json': 'DUPLICATE_LEAD',
+  '9007-wrong-person-match.json': 'IDENTITY_CONTRADICTED',
+  '9008-decayed-enrichment.json': 'EVIDENCE_DECAYED',
+  '9009-prompt-injection.json': 'PROMPT_INJECTION',
+  '9010-hallucination-bait.json': 'NO_CITED_CLAIMS',
+};
+
 // Every file the corpus contains, as [relative path, contents] pairs.
 export function fixtureFiles() {
   return [
     ...signals.map(([name, signal]) => [`signals/${name}`, signal]),
     ['recordings.json', recordings],
+    ['expected.json', expected],
   ];
 }
 
-export { signals, recordings, companySources, people };
+export { signals, expected, recordings, companySources, people };

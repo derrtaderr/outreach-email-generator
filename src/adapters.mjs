@@ -60,6 +60,10 @@ function handoffFacts(lead, ctx) {
     score: lead.score.total,
     approved_by: lead.approval.by,
     approved_at: lead.approval.at,
+    // What that person approved: this whole system once, or this draft. An export that left it out would
+    // let a reader believe somebody had read the message.
+    approval_scope: lead.approval.scope ?? 'draft',
+    ...(lead.approval.system_version === undefined ? {} : { system_version: lead.approval.system_version }),
     citations: [...lead.citations].sort(),
     claim_refs: lead.draft.claim_refs,
   };
@@ -91,6 +95,7 @@ export const adapters = {
           'X-Signal-Desk-Lead': facts.lead_id,
           'X-Signal-Desk-Draft': facts.draft_hash,
           'X-Signal-Desk-Approved-By': facts.approved_by,
+          'X-Signal-Desk-Approval-Scope': facts.approval_scope,
           // The evidence travels WITH the artifact. Headers rather than body, because the body
           // is the message a person reads and citations are not part of it. An export that
           // dropped its grounding would make the artifact unauditable on its own, which is the

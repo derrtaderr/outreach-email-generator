@@ -18,6 +18,7 @@ import { tick } from '../src/inbound/engine.mjs';
 import { Journal } from '../src/inbound/journal.mjs';
 import { main } from '../src/cli.mjs';
 import { eventOf, rotationOf, world, run, T0, minutesAfter } from './helpers/inbound-world.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const asText = (op) => (op.op === 'assign' ? `assign ${op.email} ${op.ownerId}` : op.op === 'read' ? `read ${op.email}` : `${op.op} ${op.channel}`);
 
@@ -100,7 +101,7 @@ test('B4: when HubSpot and Slack answer as the plan assumes, the plan is exactly
 test('B4: the CLI plan bounds the HTTP calls of the live tick that follows it', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'signal-desk-plan-parity-'));
   const output = [];
-  const cli = (argv, extra = {}) => main({ argv, cwd, env: extra.env ?? {}, out: (l) => output.push(l), err: (l) => output.push(l), now: () => extra.now ?? T0, httpTransport: extra.httpTransport });
+  const cli = (argv, extra = {}) => main({ argv, cwd, env: { ...PER_DRAFT_ENV, ...extra.env }, out: (l) => output.push(l), err: (l) => output.push(l), now: () => extra.now ?? T0, httpTransport: extra.httpTransport });
   await cli(['run']);
   await cli(['queue']);
   const hash = /draft-[0-9a-f]+/.exec(output.join('\n'))[0];

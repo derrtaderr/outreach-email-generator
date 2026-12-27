@@ -119,10 +119,12 @@ export const defaultConfig = {
   },
 
   queue: {
-    // The earned-autonomy hook. It exists so the code path is real and reviewable, and it
-    // ships off. Turning it on is an explicit, separate decision with its own consequences.
-    autonomy: { enabled: false },
-    // Populated by the runner from fixtures/approvals.json plus any decisions a human recorded
+    // Who approves. 'system': a person approves this whole system once, with `approve-system`, and
+    // code checks every draft after that. 'per-draft': a person approves each draft. With nothing
+    // approved, neither one hands anything off. SIGNAL_DESK_APPROVAL overrides it for one command.
+    approval: 'system',
+    // Per-draft decisions. In 'system' mode an approval here opens nothing, and a rejection still stops
+    // its lead. The runner adds `system: { version, approvals }` beside it. Populated by the runner from fixtures/approvals.json plus any decisions a human recorded
     // with `approve` / `reject`. A LIST of records, each bound to a draft-content hash; the
     // M1 lead-keyed map is refused outright rather than read as empty. See src/stages/queue.mjs.
     approvals: [],

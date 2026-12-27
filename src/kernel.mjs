@@ -103,7 +103,8 @@ function initialLeadId(signal, index) {
   return `unidentified-${index}`;
 }
 
-function sortSignals(signals) {
+// Exported so a caller can match the report back to the signals it handed in.
+export function sortSignals(signals) {
   return signals
     .map((signal, index) => ({ signal, index, key: initialLeadId(signal, index) }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index));

@@ -18,10 +18,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { escapeHtml, buildDashboardView, renderDashboard } from '../src/dashboard.mjs';
-import { executeFixtureRun } from '../src/runner.mjs';
+import { approvedFixtureRun, perDraftFixtureRun } from './helpers/approval.mjs';
 import { pipeline } from '../src/config.mjs';
 
-const run = await executeFixtureRun();
+// The per-draft run, because it carries all three verdicts and both kinds of human decision.
+const run = await perDraftFixtureRun();
 const entries = run.ledger.entries();
 const view = buildDashboardView(entries);
 const html = renderDashboard(view);
@@ -115,6 +116,18 @@ test('the decisions view carries every human actor entry with its draft hash and
     assert.equal(decision.by, 'dana.reviewer');
     assert.ok(typeof decision.at === 'string' && decision.at !== '');
   }
+});
+
+test('a run under an approved system names the version, who approved it and how many drafts used it', async () => {
+  const systemRun = await approvedFixtureRun();
+  const systemView = buildDashboardView(systemRun.ledger.entries());
+  assert.equal(systemView.system_approvals.length, 1);
+  const [approval] = systemView.system_approvals;
+  assert.match(approval.system_version, /^system-[0-9a-f]{16}$/);
+  assert.equal(approval.by, 'dana.reviewer');
+  assert.equal(approval.drafts, 2);
+  assert.ok(renderDashboard(systemView).includes(approval.system_version));
+  assert.deepEqual(view.system_approvals, [], 'and a per-draft run claims none');
 });
 
 test('every lead in the ledger gets a trail, and the seal is not one of them', () => {

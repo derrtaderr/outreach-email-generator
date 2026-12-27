@@ -44,6 +44,11 @@ golden ledger pins the fixture run only. `inbound` does not run the kernel and d
 
 ## Input: which leads `inbound` takes
 
+**Changed 2026-12-27 (docs/SYSTEM-APPROVAL-SPEC.md).** The input is still leads that reached handoff. By
+default that now means a person approved the system version and code checked the draft, so a rep can be
+handed a draft nobody has read. The Slack message says so. Nothing goes to the prospect either way. With
+per-draft approval the paragraph below holds as written.
+
 **Decision: leads that reached handoff, which means a human approved that exact draft hash.** The
 row says "drafted". This repo's one invariant is that nothing acts on a draft a human has not
 approved, bound to its content hash, and handoff is the only stage that re-checks that binding. A

@@ -12,51 +12,52 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { executeFixtureRun, loadFixtures, buildRun, computeRunId } from '../src/runner.mjs';
+import { loadFixtures, buildRun, computeRunId } from '../src/runner.mjs';
+import { approvedFixtureRun } from './helpers/approval.mjs';
 import { runPipeline } from '../src/kernel.mjs';
 import { pipeline, defaultConfig } from '../src/config.mjs';
 import { verifyChain } from '../src/ledger.mjs';
 
 test('two fixture runs produce byte-identical ledgers', async () => {
-  const first = await executeFixtureRun();
-  const second = await executeFixtureRun();
+  const first = await approvedFixtureRun();
+  const second = await approvedFixtureRun();
   assert.equal(first.ledger.toJSONL(), second.ledger.toJSONL());
 });
 
 test('the identical ledgers are not trivially empty', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const text = ledger.toJSONL();
   assert.ok(text.length > 1000, 'the run wrote a substantial ledger');
   assert.ok(ledger.entries().length >= 25, 'the run wrote many entries');
 });
 
 test('two fixture runs agree on the run id', async () => {
-  const first = await executeFixtureRun();
-  const second = await executeFixtureRun();
+  const first = await approvedFixtureRun();
+  const second = await approvedFixtureRun();
   assert.equal(first.run_id, second.run_id);
 });
 
 test('two fixture runs produce the same final hash, so the whole chain matches', async () => {
-  const first = await executeFixtureRun();
-  const second = await executeFixtureRun();
+  const first = await approvedFixtureRun();
+  const second = await approvedFixtureRun();
   assert.equal(first.ledger.head(), second.ledger.head());
 });
 
 test('two fixture runs reach the same verdict for every lead', async () => {
-  const first = await executeFixtureRun();
-  const second = await executeFixtureRun();
+  const first = await approvedFixtureRun();
+  const second = await approvedFixtureRun();
   assert.deepEqual(first.report.leads, second.report.leads);
   assert.deepEqual(first.report.summary, second.report.summary);
 });
 
 test('a third and fourth run still match, so it is not a two-run coincidence', async () => {
   const runs = [];
-  for (let i = 0; i < 4; i += 1) runs.push((await executeFixtureRun()).ledger.toJSONL());
+  for (let i = 0; i < 4; i += 1) runs.push((await approvedFixtureRun()).ledger.toJSONL());
   assert.equal(new Set(runs).size, 1);
 });
 
 test('every timestamp comes from the injected clock, in the sequence it defines', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const timestamps = ledger.entries().map((e) => e.ts);
   const start = Date.parse(defaultConfig.clock.start);
   timestamps.forEach((ts, index) => {
@@ -65,7 +66,7 @@ test('every timestamp comes from the injected clock, in the sequence it defines'
 });
 
 test('no timestamp is anywhere near the wall clock, proving nothing read it', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const now = Date.now();
   for (const entry of ledger.entries()) {
     assert.ok(
@@ -101,7 +102,7 @@ test('shuffling the input order does not change the ledger, because leads are so
 });
 
 test('two signals sharing an id are resolved first-come-first-served, not arbitrarily', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const ingestVerdicts = ledger
     .entries()
     .filter((e) => e.stage === 'ingest' && e.evidence_refs.includes('signal:sig-1001'))
@@ -121,7 +122,7 @@ test('the run id is stable across input order too', () => {
 });
 
 test('every ledger line is canonical, so key order cannot vary between runs', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const { canonical } = await import('../src/canonical.mjs');
   for (const line of ledger.toJSONL().trimEnd().split('\n')) {
     assert.equal(line, canonical(JSON.parse(line)), 'the line is already in canonical form');
@@ -129,8 +130,8 @@ test('every ledger line is canonical, so key order cannot vary between runs', as
 });
 
 test('the hash chain verifies on both runs, and links the same way', async () => {
-  const first = await executeFixtureRun();
-  const second = await executeFixtureRun();
+  const first = await approvedFixtureRun();
+  const second = await approvedFixtureRun();
   assert.deepEqual(verifyChain(first.ledger.entries()), { ok: true });
   assert.deepEqual(verifyChain(second.ledger.entries()), { ok: true });
   assert.deepEqual(
@@ -140,7 +141,7 @@ test('the hash chain verifies on both runs, and links the same way', async () =>
 });
 
 test('the ledger contains no absolute filesystem path, so it carries no machine state', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const text = ledger.toJSONL();
   assert.ok(!text.includes(process.cwd()), 'no working directory leaked into the ledger');
   assert.doesNotMatch(text, /\/Users\/|\/home\/|C:\\\\/, 'no home directory leaked into the ledger');

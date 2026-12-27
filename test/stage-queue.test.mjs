@@ -1,3 +1,6 @@
+// The queue with per-draft approval, the option. The default, one approval for the whole system, is in
+// test/system-approval.test.mjs.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -33,7 +36,7 @@ function makeCtx(queueConfig = {}) {
     ledger: new Ledger(),
     clock: fixtureClock({ start: '2026-03-01T09:00:00.000Z', stepMs: 1000 }),
     fetch: recordedFetcher({}),
-    config: { mode: 'fixture', queue: queueConfig },
+    config: { mode: 'fixture', queue: { approval: 'per-draft', ...queueConfig } },
     run_id: 'run-test',
   });
 }
@@ -49,7 +52,7 @@ function approvalFor(subject, overrides = {}) {
   };
 }
 
-// --- parking is the default ------------------------------------------------------------
+// --- with nothing decided, it parks ------------------------------------------------------------
 
 test('with no recorded decision the lead parks for a human', async () => {
   const result = await queue.run(lead(), makeCtx());
@@ -209,29 +212,6 @@ test('a lead with no draft at all REFUSES rather than parking something unreadab
   const result = await queue.run(draftless, makeCtx());
   assert.equal(result.status, 'REFUSE');
   assert.deepEqual(result.reason_codes, ['QUEUE_ERROR']);
-});
-
-// --- the earned-autonomy hook --------------------------------------------------------
-
-test('the earned-autonomy hook is disabled by default', async () => {
-  const result = await queue.run(lead(), makeCtx());
-  assert.equal(result.output.queue.autonomy_enabled, false);
-});
-
-test('an absent autonomy config does not enable autonomy', async () => {
-  const result = await queue.run(lead(), makeCtx({ autonomy: undefined }));
-  assert.equal(result.status, 'NEEDS_HUMAN');
-});
-
-test('an autonomy config present but not explicitly enabled still parks the lead', async () => {
-  const result = await queue.run(lead(), makeCtx({ autonomy: { minScore: 10 } }));
-  assert.equal(result.status, 'NEEDS_HUMAN');
-  assert.equal(result.output.queue.autonomy_enabled, false);
-});
-
-test('the shipped default config in the repo does not enable autonomy', async () => {
-  const { defaultConfig } = await import('../src/config.mjs');
-  assert.notEqual(defaultConfig.queue?.autonomy?.enabled, true);
 });
 
 // --- the approval non-expiry deferral, pinned ------------------------------------------

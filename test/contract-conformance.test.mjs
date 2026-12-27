@@ -14,13 +14,14 @@ import { Ledger } from '../src/ledger.mjs';
 import { createContext, fixtureClock, recordedFetcher } from '../src/context.mjs';
 import { loadFixtures, buildRun } from '../src/runner.mjs';
 import { canonical } from '../src/canonical.mjs';
+import { fixtureSystemApproval } from '../scripts/record-approvals.mjs';
 
 // Capture the real input every stage receives during a genuine fixture run, so conformance
 // is checked against what the pipeline actually produces rather than against hand-written
 // doubles that may have drifted from it.
 async function captureStageInputs() {
   const captured = new Map();
-  const { ledger, ctx, stages, signals } = buildRun();
+  const { ledger, ctx, stages, signals } = buildRun({ systemApprovals: [fixtureSystemApproval()] });
   const wrapped = stages.map((stage) => ({
     name: stage.name,
     run: (input, innerCtx) => {
@@ -52,7 +53,14 @@ function freshCtx(overrides = {}) {
     ledger,
     clock: fixtureClock(defaultConfig.clock),
     fetch: recordedFetcher(fixtures.recordings),
-    config: { ...defaultConfig, queue: { ...defaultConfig.queue, approvals: fixtures.approvals } },
+    config: {
+      ...defaultConfig,
+      queue: {
+        ...defaultConfig.queue,
+        approvals: fixtures.approvals,
+        system: { version: fixtureSystemApproval().system_version, approvals: [fixtureSystemApproval()] },
+      },
+    },
     run_id: 'run-conformance',
     ...overrides,
   });

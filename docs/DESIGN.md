@@ -18,8 +18,8 @@ A signal-to-outreach pipeline where every decision can be inspected, replayed, o
 
 ## Decisions already made (do not re-litigate)
 
-- **Workflow:** the full inbound intent motion — signal in → enrich → score → route → draft → gate → human queue → handoff.
-- **Send boundary:** gated handoff. The pipeline ends at an approval queue; survivors export through a pluggable sender interface with one reference adapter (writes `.eml` / dry-run JSON). The open-source tool never sends mail itself. An earned-autonomy hook exists in code but ships disabled.
+- **Workflow:** the full inbound intent motion — signal in → enrich → score → route → draft → gate → queue → handoff.
+- **Send boundary:** gated handoff. A person approves the system once and code checks every draft after that (docs/SYSTEM-APPROVAL-SPEC.md); drafts that pass export through a pluggable sender interface with one reference adapter (writes `.eml` / dry-run JSON). The open-source tool never sends mail itself. Approving each draft is an option in config.
 - **Inspection surface:** CLI + append-only ledger + self-contained HTML dashboard.
 - **Approach:** composed system (Approach A). One repo, uniform stage contract, existing primitives adapted in. No plugin framework — the stage contract IS the extensibility story.
 - **Modes:** fixture mode (recorded, keyless, deterministic — the default first run) and live mode (bring-your-own keys via env). Distribute, don't host.
@@ -57,7 +57,7 @@ stage(input, ctx) -> { status: PASS | REFUSE | NEEDS_HUMAN, output, entries }
 | 4 | route | deterministic, replayable, reasons attached | (new) |
 | 5 | draft | LLM in live mode, recorded in fixture mode; every factual claim must trace to an enrichment citation | business-brain grounding gate |
 | 6 | gate | fail-closed PII redaction + deterministic rules + fail-closed LLM rubric + claim-grounding check; any failure is REFUSE with a named reason | redaction-gate, gtm-agent-evals |
-| 7 | queue | everything parks for a human by default; approve/reject via CLI; earned-autonomy hook ships disabled | ship-check pattern, earn-autonomy |
+| 7 | queue | nothing passes until a person approves this system version; per-draft approve/reject is an option | ship-check pattern, earn-autonomy |
 | 8 | handoff | pluggable sender interface; reference adapter writes `.eml` / dry-run JSON; never sends | (new; c1-sender is private prior art, not vendored) |
 
 ## Decision ledger
@@ -68,7 +68,7 @@ stage(input, ctx) -> { status: PASS | REFUSE | NEEDS_HUMAN, output, entries }
 
 ## Surfaces
 
-- **CLI verbs:** `run` (fixture demo), `run --live`, `queue`, `approve <id>`, `reject <id>`, `explain <lead>`, `replay <run>`, `why <decision-id>`, `dashboard`.
+- **CLI verbs:** `run` (fixture demo), `run --live`, `approve-system`, `queue`, `approve <id>`, `reject <id>`, `explain <lead>`, `replay <run>`, `why <decision-id>`, `dashboard`.
 - **Dashboard:** one self-contained HTML file rendering any ledger — funnel view, per-lead decision trail, refusal breakdown, gate stats (gtm-agent-evals dashboard pattern).
 - **Exhibit:** demo-agent produces the video from a real fixture run, making the README claim literal: the systems this pipeline composes are themselves real, separately published tools.
 

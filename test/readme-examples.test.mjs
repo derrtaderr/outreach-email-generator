@@ -13,63 +13,28 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ELISION, verifiedBlocks, walkReadme } from '../scripts/readme-blocks.mjs';
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'signal-desk.mjs');
 const README = readFileSync(join(ROOT, 'README.md'), 'utf8');
 
-// Pulls each block of the form:
-//   <!-- verified-block: name -->
-//   ```console
-//   $ command
-//   expected output
-//   ```
-function verifiedBlocks() {
-  const pattern = /<!-- verified-block: ([a-z0-9-]+) -->\n```console\n([\s\S]*?)```/g;
-  const blocks = new Map();
-  for (const match of README.matchAll(pattern)) {
-    const [, name, body] = match;
-    const lines = body.split('\n');
-    const command = lines[0];
-    assert.ok(command.startsWith('$ '), `block ${name} starts with a $ command line`);
-    blocks.set(name, {
-      argv: command.slice(2).trim().split(/\s+/),
-      expected: lines.slice(1).join('\n').replace(/\n$/, ''),
-    });
-  }
-  return blocks;
-}
+const blocks = new Map(verifiedBlocks(README).map((block) => [block.name, block]));
+const walked = await walkReadme(README);
 
-const blocks = verifiedBlocks();
-
-// A fresh working directory, so the examples show what a stranger actually sees rather than
-// what a dirty local runs directory produces.
-function inTempDir(fn) {
-  const dir = mkdtempSync(join(tmpdir(), 'signal-desk-readme-'));
-  try {
-    return fn(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
+// The first command of all is also run as a real subprocess with a bare environment, because that is the
+// one a stranger types. The rest walk in process, so the approval's instant can be fixed.
 function runIn(dir, argv) {
-  // argv[0] is "node" and argv[1] is the bin path as written in the README. Run the real bin
-  // from this checkout so the test exercises this code, not a globally installed copy.
-  const args = argv.slice(2);
-  return execFileSync(process.execPath, [BIN, ...args], {
+  return execFileSync(process.execPath, [BIN, ...argv.slice(2)], {
     cwd: dir,
     encoding: 'utf8',
     env: { PATH: process.env.PATH, HOME: dir },
   }).replace(/\n$/, '');
 }
 
-test('the README declares the verified blocks this test knows how to check', () => {
-  assert.deepEqual([...blocks.keys()].sort(), [
-    'dashboard',
-    'explain-pass',
-    'explain-refuse',
-    'replay',
-    'run',
+test('the README declares the verified blocks this test knows how to check, in the order a reader types them', () => {
+  assert.deepEqual([...blocks.keys()], [
+    'run', 'approve-system', 'run-approved', 'explain-pass', 'explain-refuse', 'replay', 'dashboard',
   ]);
 });
 
@@ -79,44 +44,40 @@ test('every verified block invokes the real bin path', () => {
   }
 });
 
-test('README: the run example matches the real output', () => {
-  inTempDir((dir) => {
-    assert.equal(runIn(dir, blocks.get('run').argv), blocks.get('run').expected);
-  });
+test('README: the first run matches what a fresh clone prints, as a real subprocess', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'signal-desk-readme-'));
+  try {
+    assert.equal(runIn(dir, blocks.get('run').argv), blocks.get('run').body);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
-test('README: the explain example for a delivered lead matches the real output', () => {
-  inTempDir((dir) => {
-    runIn(dir, ['node', 'bin/signal-desk.mjs', 'run']);
-    assert.equal(
-      runIn(dir, blocks.get('explain-pass').argv),
-      blocks.get('explain-pass').expected,
-    );
+for (const [name, block] of blocks) {
+  test(`README: the ${name} example matches the real output`, () => {
+    const { code, output } = walked.get(name);
+    assert.equal(code, 0, output);
+    const parts = `\n${block.body}\n`.split(`\n${ELISION}\n`);
+    if (parts.length === 1) {
+      assert.equal(output, block.body);
+      return;
+    }
+    // A block that leaves lines out: every part it does show is there, whole, in order, from the first
+    // line to the last.
+    const real = `\n${output}\n`;
+    assert.ok(real.startsWith(parts[0]), `${name} starts as shown`);
+    assert.ok(real.endsWith(parts.at(-1)), `${name} ends as shown`);
+    let at = 0;
+    for (const part of parts) {
+      const found = real.indexOf(part, at);
+      assert.notEqual(found, -1, `${name} prints:\n${part}`);
+      at = found + part.length;
+    }
   });
-});
+}
 
-test('README: the explain example for a refused signal matches the real output', () => {
-  inTempDir((dir) => {
-    runIn(dir, ['node', 'bin/signal-desk.mjs', 'run']);
-    assert.equal(
-      runIn(dir, blocks.get('explain-refuse').argv),
-      blocks.get('explain-refuse').expected,
-    );
-  });
-});
-
-test('README: the replay example matches the real output', () => {
-  inTempDir((dir) => {
-    runIn(dir, ['node', 'bin/signal-desk.mjs', 'run']);
-    assert.equal(runIn(dir, blocks.get('replay').argv), blocks.get('replay').expected);
-  });
-});
-
-test('README: the dashboard example matches the real output', () => {
-  inTempDir((dir) => {
-    runIn(dir, ['node', 'bin/signal-desk.mjs', 'run']);
-    assert.equal(runIn(dir, blocks.get('dashboard').argv), blocks.get('dashboard').expected);
-  });
+test('the README says per-draft approval is an option, and how to switch it on', () => {
+  assert.match(README, /Set `queue\.approval` to `'per-draft'` in `src\/config\.mjs`, or export `SIGNAL_DESK_APPROVAL=per-draft`/);
 });
 
 // --- claims the README makes that the code has to keep -------------------------------
@@ -129,7 +90,7 @@ test('the README run id matches the one the pipeline actually produces', async (
 
 test('every CLI verb the README shows actually exists', async () => {
   const { USAGE } = await import('../src/cli.mjs');
-  for (const verb of ['run', 'run --live', 'queue', 'approve', 'reject', 'explain', 'replay', 'dashboard', 'dlq']) {
+  for (const verb of ['run', 'run --live', 'approve-system', 'queue', 'approve', 'reject', 'explain', 'replay', 'dashboard', 'dlq']) {
     assert.ok(USAGE.includes(verb), `usage documents ${verb}`);
     assert.ok(README.includes(`bin/signal-desk.mjs ${verb}`), `README shows ${verb}`);
   }
@@ -144,7 +105,7 @@ test('every verb the CLI dispatches is one the README shows', async () => {
   // tripped the clobber guard. A test must not leave anything behind in the checkout.
   const dir = mkdtempSync(join(tmpdir(), 'signal-desk-verbs-'));
   try {
-    for (const verb of ['run', 'queue', 'approve', 'reject', 'explain', 'replay', 'dashboard', 'dlq']) {
+    for (const verb of ['run', 'approve-system', 'queue', 'approve', 'reject', 'explain', 'replay', 'dashboard', 'dlq']) {
       const lines = [];
       await main({
         argv: [verb],
@@ -199,7 +160,7 @@ test('the README states the repository the clone line points at', () => {
 
 test('the README scripts it tells you to run are real npm scripts', () => {
   const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-  for (const script of ['test', 'golden:update']) {
+  for (const script of ['test', 'golden:update', 'readme:update']) {
     assert.ok(pkg.scripts[script], `package.json defines ${script}`);
     assert.ok(README.includes(`npm run ${script}`) || README.includes(`npm ${script}`));
   }

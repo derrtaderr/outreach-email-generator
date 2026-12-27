@@ -15,12 +15,17 @@
 //
 // A decision left in this table whose draft no longer exists simply does not bind to anything,
 // which is the correct outcome and the one the queue stage reports as AWAITING_APPROVAL.
+//
+// These are PER-DRAFT decisions. In the default system mode the approval opens nothing and the rejection
+// still stops its lead.
 
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { FIXTURES_DIR } from '../src/runner.mjs';
+import { defaultConfig, pipeline } from '../src/config.mjs';
+import { systemVersion } from '../src/system-version.mjs';
 import { composeDrafts, serializeFixture } from './draft-corpus.mjs';
 
 // The authored half: decisions humans made, keyed by the contact the draft is written to.
@@ -60,6 +65,18 @@ export async function recordApprovals() {
   }
 
   return records.sort((a, b) => (a.draft_hash < b.draft_hash ? -1 : 1));
+}
+
+// The system approval the golden ledger and the tests run under. It is NEVER written into fixtures/: the
+// repo ships with nothing approved, so a stranger's first run hands off nothing.
+export function fixtureSystemApproval({ config = defaultConfig, stages = pipeline } = {}) {
+  return {
+    system_version: systemVersion({ config, stages }),
+    mode: 'fixture',
+    decision: 'approve',
+    by: 'dana.reviewer',
+    at: '2026-03-01T08:55:00.000Z',
+  };
 }
 
 const invokedDirectly = process.argv[1] === fileURLToPath(import.meta.url);

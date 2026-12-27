@@ -1,4 +1,5 @@
-// The approval workflow, end to end through the real CLI.
+// The per-draft approval workflow, end to end through the real CLI. It is an option now, so every
+// invocation here switches it on. The default loop is in test/system-approval-cli.test.mjs.
 //
 // These run the binary as a SUBPROCESS rather than calling main() in-process. The workflow
 // spans three invocations that communicate only through files on disk — run parks a draft,
@@ -23,7 +24,7 @@ function cli(args, cwd) {
     encoding: 'utf8',
     // A bare environment. Nothing here could authenticate anything, so a green run is proof
     // the approval loop is as keyless as the pipeline.
-    env: { PATH: process.env.PATH, HOME: cwd },
+    env: { PATH: process.env.PATH, HOME: cwd, SIGNAL_DESK_APPROVAL: 'per-draft' },
   });
 }
 

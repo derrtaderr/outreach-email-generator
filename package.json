@@ -12,7 +12,8 @@
   },
   "scripts": {
     "test": "node --test \"test/**/*.test.mjs\"",
-    "golden:update": "node scripts/update-golden.mjs"
+    "golden:update": "node scripts/update-golden.mjs",
+    "readme:update": "node scripts/update-readme.mjs"
   },
   "dependencies": {},
   "devDependencies": {}

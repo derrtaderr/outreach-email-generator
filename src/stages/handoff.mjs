@@ -7,20 +7,22 @@
 // The stage RETURNS the artifact rather than writing it, because stages do no I/O. The CLI is
 // what puts bytes on disk, which keeps this stage testable and keeps the write in one place.
 //
-// Three checks stand between a lead and an export, and all three are re-done here rather than
+// Four checks stand between a lead and an export, and all four are re-done here rather than
 // trusted from upstream. Handoff is the stage that would ACT, so it re-asks rather than
 // assuming it was reached legitimately:
 //
-//   1. a human decision exists and says approve      -> else NOT_APPROVED
-//   2. that decision is bound to THIS draft's content -> else APPROVAL_HASH_MISMATCH
-//   3. the configured adapter is one we know          -> else UNKNOWN_ADAPTER
+//   1. an approval of the kind config asks for       -> else NOT_APPROVED
+//   2. in system mode, it is for the version running -> else SYSTEM_NOT_APPROVED, SYSTEM_VERSION_CHANGED
+//   3. it is bound to THIS draft's content            -> else APPROVAL_HASH_MISMATCH
+//   4. the configured adapter is one we know          -> else UNKNOWN_ADAPTER
 //
-// Check 2 is the teeth on the M1 review's finding. Only approved draft hashes are exportable,
-// so a draft edited after approval cannot be exported on the strength of the old decision.
+// Check 3 is the teeth on the M1 review's finding. Only the draft that was approved, or that passed the
+// checks of an approved system, is exportable. Editing it afterwards does not carry the approval over.
 
 import { pass, refuse } from '../contract.mjs';
 import { computeDraftHash } from '../draft-hash.mjs';
 import { adapters, artifactFilename } from '../adapters.mjs';
+import { approvalMode, standingApproval, SYSTEM } from '../approval.mjs';
 
 export { adapters };
 
@@ -37,11 +39,29 @@ export const handoff = {
 
     let draftHash;
     try {
+      const queueConfig = ctx.config.queue;
+      const bySystem = approvalMode(queueConfig) === SYSTEM;
+      if ((lead.approval.scope === SYSTEM) !== bySystem) {
+        return refuse({
+          reason: 'NOT_APPROVED',
+          detail: `this run approves ${bySystem ? 'the system' : 'each draft'}, and the approval on this lead is of the other kind`,
+        });
+      }
+      if (bySystem) {
+        const standing = standingApproval(queueConfig.system);
+        if (!standing.ok) return refuse({ reason: standing.code, detail: standing.detail });
+        if (lead.approval.system_version !== standing.version) {
+          return refuse({
+            reason: 'SYSTEM_VERSION_CHANGED',
+            detail: `this draft passed under ${lead.approval.system_version} and this run is ${standing.version}`,
+          });
+        }
+      }
       draftHash = computeDraftHash(lead.draft);
     } catch (error) {
       return refuse({
         reason: 'HANDOFF_ERROR',
-        detail: `handoff could not hash this draft, so it refuses to export it: ${error.message}`,
+        detail: `handoff could not check the approval on this draft, so it refuses to export it: ${error.message}`,
       });
     }
 

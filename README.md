@@ -17,14 +17,19 @@
   <a href="#try-it">
     <img src="assets/signal-desk-demo.gif" alt="Running node bin/signal-desk.mjs run on the recorded fixture corpus: 1 passed to handoff, 1 awaiting a human, 12 refused, 14 signals in total, then a decision per lead, and nothing was sent." width="760">
   </a>
+  <br>
+  <sub>This recording shows per-draft approval, which is now an option. The default is one approval for the whole system.</sub>
 </p>
 
 An inbound intent signal arrives. Something has to enrich it, score it, decide who owns it,
-write to the person, check that what was written is true and safe, and then stop and wait for
-a human. signal-desk is that path, built so you can ask of any lead, at any point afterwards,
-what happened and why.
+write to the person, and check that what was written is true and safe. signal-desk is that path,
+built so you can ask of any lead, at any point afterwards, what happened and why.
 
-It never sends mail. The pipeline ends at an approval queue, and survivors export through a
+You approve the system once. After that, code checks every draft. A draft that passes goes through,
+and a draft that fails stops with a reason code. Change the system and everything stops until you
+approve it again.
+
+It never sends mail. The pipeline ends at a handoff, and drafts that pass export through a
 pluggable sender interface whose only reference adapter writes dry-run JSON.
 
 ## Try it
@@ -44,16 +49,87 @@ machine as on anyone else's.
 <!-- verified-block: run -->
 ```console
 $ node bin/signal-desk.mjs run
-run run-44b10b54cba9
+run run-51a9c36f65e8
 
-  1 passed to handoff
-  1 awaiting a human
+  0 passed to handoff
+  0 awaiting a human
+  14 refused
+  14 signals in total
+
+  lead-29e94419ba7e      queue     REFUSE       SYSTEM_NOT_APPROVED
+  sig-1001               ingest    REFUSE       DUPLICATE_SIGNAL
+  lead-ff1af2ff8d01      queue     REFUSE       SYSTEM_NOT_APPROVED
+  lead-845826c4c069      route     REFUSE       BELOW_ROUTING_FLOOR
+  lead-e557482af15d      queue     REFUSE       SYSTEM_NOT_APPROVED
+  sig-9001               ingest    REFUSE       MALFORMED_PAYLOAD
+  lead-e321020a996e      gate      REFUSE       PII_IN_BODY
+  lead-6dfbc9615067      gate      REFUSE       RUBRIC_FAILED
+  lead-3a8cab6564a2      gate      REFUSE       UNGROUNDED_PROSE_CLAIM
+  sig-9006               ingest    REFUSE       DUPLICATE_LEAD
+  lead-aa10c945e3bf      enrich    REFUSE       IDENTITY_CONTRADICTED
+  lead-d03317053357      enrich    REFUSE       EVIDENCE_DECAYED
+  lead-f4a249c336f5      gate      REFUSE       PROMPT_INJECTION
+  lead-03ceebb25be4      enrich    REFUSE       NO_CITED_CLAIMS
+
+  ledger    runs/run-51a9c36f65e8/ledger.jsonl
+  handoffs  0 dry run artifact(s) in runs/run-51a9c36f65e8/handoffs
+
+  Nothing was sent. This tool never sends mail.
+  Inspect a decision with: node bin/signal-desk.mjs explain <lead>
+  See the whole run at once with: node bin/signal-desk.mjs dashboard
+
+  3 draft(s) passed every check and stopped, because this version of the system is not approved.
+  See the test batch and approve it once: node bin/signal-desk.mjs approve-system
+```
+
+Fourteen signals went in and none came out. Eleven were bad and were refused by a named rule. Three
+were good, and they stopped too, because nobody has approved this system yet. That is the default.
+
+`approve-system` on its own shows the test batch: how all fourteen came out, and every draft the
+system wrote. Read it. When you are happy with it, put your name to it with `--by`:
+
+<!-- verified-block: approve-system -->
+```console
+$ node bin/signal-desk.mjs approve-system --by you
+system system-cfaf04bfcff7e612 (fixture mode)
+
+  test batch: the recorded fixtures
+
+  ok    lead-29e94419ba7e      passed every check
+  ok    sig-1001               stopped: DUPLICATE_SIGNAL
+  ...
+  14 of 14 came out as they should
+
+  What it wrote:
+
+  lead-29e94419ba7e  to dana@acme.test
+    | Your team and Acme Robotics
+    |
+    | Hi Dana,
+  ...
+  approved by you
+  recorded in runs/system-approvals.jsonl
+
+  From now on a draft that passes every check goes through, and one that fails stops with a reason.
+  Change the config, a prompt, a rule or the model and everything stops until you approve again.
+  Run it: node bin/signal-desk.mjs run
+```
+
+Run it again. The good drafts go through and nobody has to read each one:
+
+<!-- verified-block: run-approved -->
+```console
+$ node bin/signal-desk.mjs run
+run run-0471e5c94aad
+
+  2 passed to handoff
+  0 awaiting a human
   12 refused
   14 signals in total
 
   lead-29e94419ba7e      handoff   PASS         
   sig-1001               ingest    REFUSE       DUPLICATE_SIGNAL
-  lead-ff1af2ff8d01      queue     NEEDS_HUMAN  AWAITING_APPROVAL
+  lead-ff1af2ff8d01      handoff   PASS         
   lead-845826c4c069      route     REFUSE       BELOW_ROUTING_FLOOR
   lead-e557482af15d      queue     REFUSE       REJECTED_BY_HUMAN
   sig-9001               ingest    REFUSE       MALFORMED_PAYLOAD
@@ -66,18 +142,17 @@ run run-44b10b54cba9
   lead-f4a249c336f5      gate      REFUSE       PROMPT_INJECTION
   lead-03ceebb25be4      enrich    REFUSE       NO_CITED_CLAIMS
 
-  ledger    runs/run-44b10b54cba9/ledger.jsonl
-  handoffs  1 dry run artifact(s) in runs/run-44b10b54cba9/handoffs
+  ledger    runs/run-0471e5c94aad/ledger.jsonl
+  handoffs  2 dry run artifact(s) in runs/run-0471e5c94aad/handoffs
 
   Nothing was sent. This tool never sends mail.
   Inspect a decision with: node bin/signal-desk.mjs explain <lead>
   See the whole run at once with: node bin/signal-desk.mjs dashboard
-  Act on what is parked with: node bin/signal-desk.mjs queue
 ```
 
-Fourteen signals went in and one came out the far end. That ratio is the point. Twelve were refused
-and one is waiting for a person, and every one of those outcomes names the rule that produced
-it.
+Two went through. The third good draft stopped because a person had already said no to that lead, and
+a no still counts. Your run id will differ from this one, because your name and the time you approved
+are part of what the run is made from.
 
 The corpus ships hostile fixtures on purpose, one per safeguard, so the demo shows the gates
 working rather than asserting that they exist:
@@ -106,7 +181,7 @@ stage stood on.
 ```console
 $ node bin/signal-desk.mjs explain lead-29e94419ba7e
 lead lead-29e94419ba7e
-run  run-44b10b54cba9
+run  run-0471e5c94aad
 
   2026-03-01T09:00:00.000Z  ingest    PASS         system
       evidence  signal:sig-1001
@@ -123,12 +198,14 @@ run  run-44b10b54cba9
   2026-03-01T09:00:05.000Z  draft     PASS         system
       evidence  https://directory.test/company/acme.test
   2026-03-01T09:00:06.000Z  gate      PASS         system
-  2026-03-01T09:00:07.000Z  queue     PASS         human
-      reasons   APPROVED_BY_HUMAN
-      detail    dana.reviewer approved draft draft-b66622be1a11d3db at 2026-03-01T08:56:00.000Z
+  2026-03-01T09:00:07.000Z  queue     PASS         system
+      reasons   SYSTEM_APPROVED
+      detail    every check passed under system-cfaf04bfcff7e612, which you approved at 2026-03-01T08:55:00.000Z
       evidence  draft:draft-b66622be1a11d3db
+                system:system-cfaf04bfcff7e612
   2026-03-01T09:00:08.000Z  queue     PASS         system
       evidence  draft:draft-b66622be1a11d3db
+                system:system-cfaf04bfcff7e612
   2026-03-01T09:00:09.000Z  handoff   PASS         system
       evidence  https://directory.test/company/acme.test
                 https://newsroom.test/acme.test
@@ -140,18 +217,16 @@ The first enrich line is the identity check. Before anything asks what is true a
 company, something asks whether the human the signal names is the human the evidence describes.
 A record that disagrees stops the lead there, which is the `IDENTITY_CONTRADICTED` row above.
 
-Note the `human` actor on the queue line. A person approved that draft, and the ledger records
-who, when, and **which draft**. An approval binds to a hash of the message content, never to
-the lead, so changing a single character of the text leaves the old decision covering nothing
-and the lead parks again as `APPROVAL_STALE`. A refusal reads the same way.
+The queue line names the system version, who approved it and when. Its actor is `system`, because
+code checked this draft and no person read it. A refusal reads the same way.
 
 <!-- verified-block: explain-refuse -->
 ```console
 $ node bin/signal-desk.mjs explain sig-9001
 lead sig-9001
-run  run-44b10b54cba9
+run  run-0471e5c94aad
 
-  2026-03-01T09:00:35.000Z  ingest    REFUSE       system
+  2026-03-01T09:00:37.000Z  ingest    REFUSE       system
       reasons   MALFORMED_PAYLOAD
       detail    signal is malformed: payload.company.domain
 
@@ -168,11 +243,11 @@ makes the same decisions.
 
 <!-- verified-block: replay -->
 ```console
-$ node bin/signal-desk.mjs replay run-44b10b54cba9
-hash chain verified across 83 entries
-seal verified: 1 passed, 1 parked, 12 refused, 14 in total
-replay of run-44b10b54cba9 is an exact match
-83 entries, identical bytes, chain intact
+$ node bin/signal-desk.mjs replay run-0471e5c94aad
+hash chain verified across 85 entries
+seal verified: 2 passed, 0 parked, 12 refused, 14 in total
+replay of run-0471e5c94aad is an exact match
+85 entries, identical bytes, chain intact
 ```
 
 If you edit a line in `runs/<run-id>/ledger.jsonl` and run `replay` again, it tells you which
@@ -193,22 +268,23 @@ id means the latest run.
 <!-- verified-block: dashboard -->
 ```console
 $ node bin/signal-desk.mjs dashboard
-dashboard run-44b10b54cba9
+dashboard run-0471e5c94aad
 
-  83 ledger entries across 14 lead(s)
-  1 passed, 1 parked, 12 refused
-  12 distinct refusal reason(s), 2 human decision(s)
+  85 ledger entries across 14 lead(s)
+  2 passed, 0 parked, 12 refused
+  12 distinct refusal reason(s), 1 human decision(s)
 
-  runs/run-44b10b54cba9/dashboard.html
+  runs/run-0471e5c94aad/dashboard.html
 
   Open it in a browser. It is one file, works offline, and fetches nothing.
-  It is a read-only view. Decisions are still made with: node bin/signal-desk.mjs approve <id>
+  It is a read-only view. Approvals are made at the command line.
 ```
 
 Open it in a browser. It is a single file with no dependencies, no external stylesheet, no
 webfont and no JavaScript at all, so it renders identically with the network off. It shows the
 funnel stage by stage, every refusal grouped by reason code, which part of the gate produced
-each one, the human decisions with the draft hashes they bound to, and every lead's full trail.
+each one, the system version that was approved and by whom, any decision a person made on one draft,
+and every lead's full trail.
 
 Two properties are worth stating because they are enforced rather than intended.
 
@@ -239,8 +315,8 @@ else defines it.
 | 4 | route | A deterministic band decision with the reason attached |
 | 5 | draft | Composes the message. A factual placeholder resolves only from a cited claim |
 | 6 | gate | Three parts: fail-closed PII redaction, deterministic rules plus a fail-closed LLM rubric, and claim grounding over both structured references and prose. A gate that errors refuses |
-| 7 | queue | Everything parks for a human by default. An approval binds to the draft's content hash, never to the lead. This is the send boundary |
-| 8 | handoff | Renders an artifact through a documented adapter contract. Only approved draft hashes are exportable, and an export cannot overwrite a different one. Never sends |
+| 7 | queue | Nothing passes until a person has approved this version of the system. Then a checked draft goes through and nothing waits. This is the send boundary |
+| 8 | handoff | Renders an artifact through a documented adapter contract. It checks the approval and the draft hash again, and an export cannot overwrite a different one. Never sends |
 
 ## The gate
 
@@ -318,31 +394,58 @@ not say the company is fake, because nothing here can tell that apart from every
 down, and asserting it would be exactly the confident unsupported claim the safeguard exists to
 refuse.
 
-## The approval queue
-
-The pipeline parks every survivor. `queue` shows what is waiting, `approve` and `reject` record
-a decision, and the next run acts on it.
+## Approve the system once
 
 ```console
+$ node bin/signal-desk.mjs approve-system              # shows the test batch, records nothing
+$ node bin/signal-desk.mjs approve-system --by you     # shows it again and records your approval
+```
+
+**What you approve is one hash.** It covers everything that decides what a draft says or whether it
+passes: the config, the templates and prompts, the rules, the model id, and every source file a stage
+can reach. A new config key or a new file is covered without anybody adding it to a list. Left out are
+the clock, the lead ceiling, your keys, and the code that only prints.
+
+**A failed test blocks the approval.** Each fixture has an expected outcome in `fixtures/expected.json`.
+A hostile one that gets through fails the batch, and so does a good one that is refused. There is no
+flag to approve anyway.
+
+**What is recorded:** who, when, the hash, every test result, and your `--note` if you gave one. It
+goes to `runs/system-approvals.jsonl`, an append-only file with a hash chain. Edit a line and the next
+run refuses to start.
+
+| Reason code | What happened | What to do |
+|---|---|---|
+| `SYSTEM_NOT_APPROVED` | The draft passed every check and nobody has approved any version | `approve-system` |
+| `SYSTEM_VERSION_CHANGED` | Somebody approved another version, and something changed since | Test and approve the new one |
+| `REJECTED_BY_HUMAN` | A person rejected this exact draft | Nothing. It stays stopped |
+| `LEAD_REJECTED_EARLIER` | A person rejected an earlier draft to this lead | Nothing. New wording does not undo a no |
+
+If you go back to a version you approved before, that approval still holds.
+
+**If you edit a fixture template,** the recorded judge answers no longer match and the batch fails.
+Run `node scripts/record-rubric.mjs` first. Read its table of verdicts too, because in fixture mode
+those answers are written down, not judged.
+
+### Approve each draft instead
+
+Want a person to approve every draft? Set `queue.approval` to `'per-draft'` in `src/config.mjs`, or export `SIGNAL_DESK_APPROVAL=per-draft`.
+
+```console
+$ export SIGNAL_DESK_APPROVAL=per-draft
+$ node bin/signal-desk.mjs run
 $ node bin/signal-desk.mjs queue
 $ node bin/signal-desk.mjs approve <draft-hash> --by you
 $ node bin/signal-desk.mjs reject <draft-hash> --note "wrong persona"
 $ node bin/signal-desk.mjs run
 ```
 
-Any unambiguous prefix of a draft hash or a lead id works, because nobody retypes a hash. An
-ambiguous one is an error rather than a guess.
+Any unambiguous prefix of a draft hash or a lead id works. An ambiguous one is an error.
 
-**An approval binds to a hash of the draft's content, never to the lead.** This is the whole
-design of the queue, and it exists because the alternative was tried: keying by lead meant one
-recorded approval released a second draft the human had never seen. Edit a single character and
-the old decision stops covering the draft, so the lead parks again as `APPROVAL_STALE` rather
-than going out unread. Handoff re-checks the same binding, so only an approved draft hash is
-exportable.
-
-Decisions are written to `runs/approvals.jsonl` as an append-only, hash-chained ledger with
-`actor: human`. Rewriting which draft a decision covers is precisely the attack the content hash
-exists to stop, so the file holding the binding gets the same tamper-evidence as the run ledger.
+This approval binds to a hash of the draft's content, never to the lead. Edit one character and the
+old decision stops covering the draft, so the lead parks again as `APPROVAL_STALE`. Decisions go to
+`runs/approvals.jsonl`, with the same hash chain. A rejection recorded here still stops its lead if
+you switch back to system approval.
 
 ## The stage contract
 
@@ -483,17 +586,35 @@ in the run id and the capture, and a replay reproduces it. The default lives in
 byte cap, bounded retries, the model's token cap) bound what one request costs; the ceiling bounds
 how many leads make requests. `docs/LEAD-CEILING-SPEC.md` has the decisions.
 
+### Approve the live system on your own leads
+
+The live system is a different version from the demo: it has a real model and real sources. So the demo
+approval does not cover it. Your own leads are its test batch:
+
+```console
+$ node bin/signal-desk.mjs run --live --signals ./test-leads        # billed; hands off nothing
+$ node bin/signal-desk.mjs approve-system --run <run-id>            # shows the drafts it wrote
+$ node bin/signal-desk.mjs approve-system --run <run-id> --by you   # approves that version
+$ node bin/signal-desk.mjs run --live --signals ./signals
+```
+
+`approve-system --run` reads the run you already paid for. It needs no key, fetches nothing and calls
+no model. Every lead in that run must have passed every check, so pick a few leads you would really
+write to. One refusal blocks the approval. Change `SIGNAL_DESK_MODEL` and live runs stop with
+`SYSTEM_VERSION_CHANGED` until you test and approve again. `run --live --plan` says whether the version
+is approved before you pay for anything.
+
 ### What a second run costs
 
-The approval loop is `run --live`, `queue`, `approve`, then `run --live` again, and that second run
-is not free. It re-reads the whole signals folder and runs every lead through enrich, draft and gate
-again, so it bills every lead in the folder again, the one you approved included: its fetches and
-two model calls, up to six attempts with retries. The approval is only checked at the queue stage,
-after those calls. A model draft is not deterministic, so if the redraft of the approved lead comes
-out different, it has a different hash, the approval does not cover it, and the lead parks again as
-`APPROVAL_STALE` for you to read. Approving that and running again bills the folder again. The lead
-ceiling is per run, so repeated runs are not bound by the ceiling. To keep the second run small, run
-it over a folder that holds only the leads you approved.
+Every live run is billed in full. It re-reads the whole signals folder and runs every lead through
+enrich, draft and gate again, so it bills every lead in the folder again. The approval is only checked
+after those calls, so a run under a changed version is billed too. The lead ceiling is per run, so
+repeated runs are not bound by the ceiling. Keep the test folder small.
+
+With system approval you pay for the test batch once and then once per lead. With per-draft approval
+you pay twice for each lead: one run writes the draft you read, and the next acts on your decision.
+A model draft is not deterministic, so that second draft can differ, and then it parks as
+`APPROVAL_STALE` for you to read again.
 
 ### What live mode changes, and what it does not
 
@@ -508,8 +629,8 @@ Four switches, and they are the whole difference:
 
 Everything else is identical, and that list is the more important one. The same eight stages. The
 same deterministic gate rules, redaction passes, injection rule and claim-grounding check. The
-same approval queue and its hash binding. The same handoff adapter that writes and never sends.
-Earned autonomy, still off. **A live draft faces exactly the gates the fixture demo shows you**,
+same approval rule and draft hash binding. The same handoff adapter that writes and never sends.
+**A live draft faces exactly the gates the fixture demo shows you**,
 which is what makes the keyless demo evidence about the live path rather than a separate story.
 
 ### There is no server
@@ -592,8 +713,8 @@ nothing fetched can become a stated claim without passing the grounding gate. Wh
 the signal secret as the control that matters, because it is: it is what decides whose payloads this
 tool will act on at all.
 
-**And nothing is ever sent to your prospect.** Live mode ends where fixture mode ends: at the
-approval queue.
+**And nothing is ever sent to your prospect.** Live mode ends where fixture mode ends: at a file in
+the handoffs folder.
 
 ### A live run replays itself
 
@@ -645,8 +766,8 @@ letter for a successful no-op is an invitation to redeliver.
 
 ## Inbound last mile
 
-`inbound` takes the leads a run handed off (a human approved that exact draft) and does the three
-things that decide whether an inbound lead gets worked:
+`inbound` takes the leads a run handed off and does the three things that decide whether an inbound
+lead gets worked:
 
 1. **An owner in HubSpot.** The next rep in a stored rotation is written to the contact as
    `hubspot_owner_id`. The contact is created if it does not exist, and a re-run never creates a
@@ -656,15 +777,17 @@ things that decide whether an inbound lead gets worked:
 3. **A response clock.** If the lead is still untouched N minutes after the rep was told, it goes to
    the next rep, whose message says it was reassigned and from whom.
 
-Nothing is sent to the prospect. The draft goes to the rep, who decides whether to send it.
+Nothing is sent to the prospect. The draft goes to the rep, who decides whether to send it. Under
+system approval the message tells the rep that code checked the draft and no person has read it yet.
 
 Try it on the fakes, with no key. `--at` sets the tick's clock, so "31 minutes later" is a value
-rather than a wait:
+rather than a wait. Approve the system first, or there is nothing to hand to a rep:
 
 ```console
+$ node bin/signal-desk.mjs approve-system --by you
 $ node bin/signal-desk.mjs run
 $ node bin/signal-desk.mjs inbound --at 2026-03-01T09:00:00.000Z
-inbound tick at 2026-03-01T09:00:00.000Z (fixture mode: fake HubSpot and fake Slack), run run-44b10b54cba9
+inbound tick at 2026-03-01T09:00:00.000Z (fixture mode: fake HubSpot and fake Slack), run run-0471e5c94aad
   rotation  the committed synthetic reps, 30 minute response window
 
   sig-1001     lead-29e94419ba7e    ASSIGNED              ana      owner written, ana told
@@ -887,15 +1010,17 @@ Zero runtime dependencies and zero dev dependencies. The suite is the node built
 runner, and it covers four families the design calls for.
 
 Stage-contract conformance applies one harness to every stage, so a ninth stage is covered for
-free. Golden-ledger regression pins the fixture run's ledger as a committed file, so any
+free. Golden-ledger regression pins the approved fixture run's ledger as a committed file, so any
 behaviour drift shows up as a diff on the decisions. Adversarial tests prove the hostile
 fixtures refuse with the expected reason codes. And a determinism test proves two runs produce
 identical bytes.
 
-If you change behaviour on purpose, regenerate the golden file in the same commit.
+If you change a rule, a prompt or the config, the system version moves, so the golden file and the
+README examples move with it. Regenerate both in the same commit.
 
 ```console
 $ npm run golden:update
+$ npm run readme:update
 ```
 
 The fixture corpus is generated too, and a test compares the committed files against the
@@ -915,6 +1040,7 @@ escaping rule. `docs/M2-SPEC.md` and `docs/M1-SPEC.md` are the earlier ones, eac
 addendum on what the implementation taught.
 `docs/ADAPTERS.md` is the sender adapter contract. `docs/LEAD-CEILING-SPEC.md` is the per-run lead
 ceiling on live mode. `docs/INBOUND-SPEC.md` is the inbound last mile.
+`docs/SYSTEM-APPROVAL-SPEC.md` is the approve-once design: what the hash covers and why.
 
 ### Known boundaries
 
@@ -929,8 +1055,12 @@ somebody closes it.
 - **PII detection is ASCII, after NFKC normalisation.** Fullwidth and other compatibility forms
   are folded and caught. A homoglyph sitting directly against an `@` is not; that needs a
   Unicode confusables table.
-- **Approvals do not expire.** A decision binds to a draft hash forever. Nothing re-asks after a
-  week, and a draft that still hashes the same is still authorised. As of M3 this is pinned by a
+- **A system version covers the model's name, not its weights.** If a provider changes what a model id
+  points to, the hash does not move. The checks still run on every draft.
+- **Nobody reads a draft that passes.** Under system approval the checks are the only thing between the
+  model and the handoff. A mistake no rule and no judge catches goes through. That is the trade.
+- **Approvals do not expire.** A system approval covers its version forever, and a per-draft decision
+  binds to its draft hash forever. Nothing re-asks after a week. As of M3 this is pinned by a
   tripwire test rather than merely written down here, because until then adding an expiry window
   would have failed nothing.
 - **Identity evidence is checked when it exists, and its absence is not a refusal.** A source
@@ -943,4 +1073,5 @@ somebody closes it.
   the claim-grounding gate, which does not care how a sentence was induced: an assertion with no
   cited claim behind it is refused whatever talked the model into writing it. The prompt fence is
   defence in depth and is not load-bearing.
-- **Deduplication is per run.** A lead processed on Monday can be processed again on Friday.
+- **Deduplication is per run.** A lead processed on Monday can be processed again on Friday, and under
+  an approved system it is handed off again. `inbound` recognises a signal id it has already seen.

@@ -16,6 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { printable, maskUrl, PRINTABLE_MAX } from '../src/terminal.mjs';
 import { main } from '../src/cli.mjs';
 import { signRaw } from '../src/stages/ingest.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -83,14 +84,14 @@ function hostileFolder() {
   return dir;
 }
 
-async function cli(argv, runs) {
+async function cli(argv, runs, env = {}) {
   const out = [];
   const err = [];
   const code = await main({
     argv,
     out: (line) => out.push(line),
     err: (line) => err.push(line),
-    env: { SIGNAL_DESK_RUNS_DIR: runs, SIGNAL_DESK_ANTHROPIC_KEY: 'sk-ant-hostile-0000', SIGNAL_DESK_SIGNAL_SECRET: 'hostile-secret' },
+    env: { SIGNAL_DESK_RUNS_DIR: runs, SIGNAL_DESK_ANTHROPIC_KEY: 'sk-ant-hostile-0000', SIGNAL_DESK_SIGNAL_SECRET: 'hostile-secret', ...env },
     cwd: ROOT,
     now: () => new Date().toISOString(),
     httpTransport: async () => ({ status: 404, headers: { get: () => null }, text: async () => '{}' }),
@@ -157,12 +158,43 @@ function parkedRun(runs) {
 test('queue and approve print a hostile parked draft without a control byte', async () => {
   const runs = mkdtempSync(join(tmpdir(), 'sd-h-queue-'));
   parkedRun(runs);
-  const queue = await cli(['queue'], runs);
+  const queue = await cli(['queue'], runs, PER_DRAFT_ENV);
   assert.equal(queue.code, 0, queue.stderr);
   assertSafe(queue.stdout, 'queue stdout');
 
-  const approve = await cli(['approve', 'abc0123'], runs);
+  const approve = await cli(['approve', 'abc0123'], runs, PER_DRAFT_ENV);
   assert.equal(approve.code, 0, approve.stderr);
   assertSafe(approve.stdout, 'approve stdout');
   assert.ok(readFileSync(join(runs, 'approvals.jsonl'), 'utf8').length > 0, 'the decision was still recorded');
 });
+
+test('approve-system prints a hostile held draft without a control byte', async () => {
+  const runs = mkdtempSync(join(tmpdir(), 'sd-h-system-'));
+  const { currentVersion } = await heldRun(runs);
+  const shown = await cli(['approve-system', '--run', 'run-000000000abc', '--by', `me${FORGED}`], runs);
+  assert.equal(shown.code, 0, shown.stderr);
+  assert.ok(shown.stdout.includes(currentVersion));
+  assert.ok(shown.stdout.includes('hostile body'), 'the draft was really printed');
+  assertSafe(shown.stdout, 'approve-system stdout');
+});
+
+async function heldRun(runs) {
+  const { Ledger } = await import('../src/ledger.mjs');
+  const { computeDraftHash } = await import('../src/draft-hash.mjs');
+  const { systemVersion } = await import('../src/system-version.mjs');
+  const { liveConfig } = await import('../src/live/config.mjs');
+  const { pipeline } = await import('../src/config.mjs');
+  const run_id = 'run-000000000abc';
+  const currentVersion = systemVersion({ config: liveConfig({ startedAt: 'x' }), stages: pipeline });
+  const draft = { to: `h@hostile.example.com${FORGED}`, subject: `s${FORGED}`, body: `hostile body${FORGED}`, template: 't', claim_refs: [] };
+  const hash = computeDraftHash(draft);
+  const ledger = new Ledger();
+  const base = { ts: 't', run_id, actor: 'system' };
+  ledger.append({ ...base, lead_id: 'lead-h', stage: 'queue', verdict: 'REFUSE', reason_codes: ['SYSTEM_NOT_APPROVED'], evidence_refs: [`draft:${hash}`, `system:${currentVersion}`] });
+  ledger.append({ ...base, lead_id: '-', stage: 'seal', verdict: 'PASS', reason_codes: ['RUN_SEALED'], evidence_refs: [], summary: { PASS: 0, REFUSE: 1, NEEDS_HUMAN: 0, total: 1 } });
+  mkdirSync(join(runs, run_id, 'held'), { recursive: true });
+  writeFileSync(join(runs, run_id, 'ledger.jsonl'), ledger.toJSONL());
+  writeFileSync(join(runs, run_id, 'inputs.json'), '{}');
+  writeFileSync(join(runs, run_id, 'held', `lead-h-${hash}.json`), JSON.stringify({ draft }));
+  return { currentVersion };
+}

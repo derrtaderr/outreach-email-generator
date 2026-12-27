@@ -75,8 +75,11 @@ A gate nobody can see working is indistinguishable from no gate. These rows exis
 | The rubric is genuinely required | A clean draft with no judge available REFUSES | `test/stage-gate.test.mjs` |
 | An unanswered rubric criterion is not a pass | A judgment with an overall PASS and a missing criterion refuses | `test/rubric.test.mjs` |
 | Prose grounding is typed, not lexical soup | A wrong-field claim containing the words does not ground the assertion | `test/prose-claims.test.mjs` |
-| An approval cannot release a draft nobody read | Same lead, rewritten body, does not pass | `test/stage-queue.test.mjs` |
-| Only approved draft hashes are exportable | A draft edited after approval refuses at handoff | `test/stage-handoff.test.mjs` |
+| Nothing goes out before one system approval | A fresh clone hands off zero drafts | `test/system-approval.test.mjs` |
+| Any change to the system stops everything | Config, prompt, rule, model or new file moves the version | `test/system-version.test.mjs` |
+| A failed test batch cannot be approved | A missed hostile fixture or a refused own lead records nothing | `test/system-approval-cli.test.mjs` |
+| In per-draft mode, an approval cannot release a draft nobody read | Same lead, rewritten body, does not pass | `test/stage-queue.test.mjs` |
+| Handoff re-checks the approval and the draft hash | A draft edited after approval refuses at handoff | `test/stage-handoff.test.mjs` |
 | One person gets one motion per run | A second signal for one contact refuses `DUPLICATE_LEAD` | `test/identity.test.mjs` |
 | A truncated ledger is detectable | The chain verifies AND the seal is absent | `test/seal.test.mjs`, `test/cli.test.mjs` |
 | A decision cannot be rewritten | A tampered decision store refuses at the next run | `test/approval-workflow.test.mjs` |
@@ -238,7 +241,7 @@ watching, in the order they mean something.
 2. **Someone replayed something.** Evidence that the inspection surface, rather than the
    pipeline, is what they found interesting. That is the differentiator.
 3. **Someone approved something.** The send boundary is the opinionated part of the design, and
-   a person who walked `queue` → `approve` → `run` has engaged with the actual argument.
+   a person who walked `run` → `approve-system` → `run` has engaged with the actual argument.
 4. **Someone swapped a stage or wrote an adapter.** Both contracts are the extensibility claim,
    and an implementation somebody else wrote is the only real test of either.
 5. **A hiring conversation cites the ledger.** The design names a Head of GTM Engineering as the

@@ -15,6 +15,7 @@ import { main } from '../src/cli.mjs';
 import { planCalls } from '../src/inbound/plan.mjs';
 import { Journal } from '../src/inbound/journal.mjs';
 import { eventOf, rotationOf, world, run, T0, minutesAfter } from './helpers/inbound-world.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const ENV = { SIGNAL_DESK_HUBSPOT_TOKEN: 'pat-test', SIGNAL_DESK_SLACK_TOKEN: 'xoxb-test' };
 const ROTATION = { response_minutes: 30, pools: { 'ae-round-robin': [{ id: 'ana', hubspot_owner_id: '1001', slack_user_id: 'U0001' }] } };
@@ -23,7 +24,7 @@ const reply = (status, body, headers = {}) => ({ status, headers: new Headers(he
 async function box() {
   const cwd = mkdtempSync(join(tmpdir(), 'signal-desk-attention-'));
   const output = [];
-  const cli = (argv, extra = {}) => main({ argv, cwd, env: extra.env ?? {}, out: (l) => output.push(l), err: (l) => output.push(l), now: () => extra.now ?? T0, httpTransport: extra.httpTransport });
+  const cli = (argv, extra = {}) => main({ argv, cwd, env: { ...PER_DRAFT_ENV, ...extra.env }, out: (l) => output.push(l), err: (l) => output.push(l), now: () => extra.now ?? T0, httpTransport: extra.httpTransport });
   await cli(['run']);
   writeFileSync(join(cwd, 'inbound.json'), JSON.stringify(ROTATION));
   output.length = 0;

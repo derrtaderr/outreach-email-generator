@@ -17,6 +17,8 @@ import { publicConfig } from './live/keys.mjs';
 import { runPipeline, ceilingOf } from './kernel.mjs';
 import { bills } from './billing.mjs';
 import { defaultConfig, pipeline } from './config.mjs';
+import { approvalMode, PER_DRAFT, SYSTEM } from './approval.mjs';
+import { systemVersion } from './system-version.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const FIXTURES_DIR = join(here, '..', 'fixtures');
@@ -41,11 +43,14 @@ export function loadFixtures(dir = FIXTURES_DIR) {
   // recording is addressed by draft hash and therefore moves whenever a draft moves.
   const recordings = readJson(join(dir, 'recordings.json'));
   const rubric = readJson(join(dir, 'rubric.json'));
+  const expected = readJson(join(dir, 'expected.json'));
 
   return {
     signals: signalFiles.map((name) => readJson(join(dir, 'signals', name))),
     recordings: { ...recordings, ...rubric },
     approvals: readJson(join(dir, 'approvals.json')),
+    // What each signal should end as, in the same order as `signals`. Only the test batch reads it.
+    expected: signalFiles.map((name) => expected[name]),
   };
 }
 
@@ -89,6 +94,23 @@ export function computeRunId({ pipeline: stages, config, signals, recordings = {
   return `run-${digest.slice(0, 12)}`;
 }
 
+// Folds what people approved into the config the queue and handoff read. All of it is an input to the
+// run, so the run id covers it. In system mode that includes the version of the system itself, computed
+// here because stages do no I/O. Only approvals of this mode are passed in: approving the live system
+// says nothing about the fixture one.
+function withApprovals({ config, stages, approvals, systemApprovals }) {
+  const system =
+    approvalMode(config.queue) === SYSTEM
+      ? {
+          system: {
+            version: systemVersion({ config, stages }),
+            approvals: systemApprovals.filter((record) => record.mode === config.mode),
+          },
+        }
+      : {};
+  return { ...config, queue: { ...config.queue, approvals, ...system } };
+}
+
 export function buildRun({
   fixtures = loadFixtures(),
   config = defaultConfig,
@@ -97,14 +119,15 @@ export function buildRun({
   // default is none, so executeFixtureRun and every determinism test see exactly the corpus a
   // fresh clone sees. The CLI is what passes real ones in.
   decisions = [],
+  // System approvals recorded locally by `approve-system`. The corpus ships none.
+  systemApprovals = [],
 } = {}) {
   // The human decisions are folded into the config the queue stage reads. They are part of the
   // run's inputs, so they are part of what the run id covers: approving something and running
   // again is a different run, and its id says so.
-  const runConfig = {
-    ...config,
-    queue: { ...config.queue, approvals: [...fixtures.approvals, ...decisions] },
-  };
+  const runConfig = withApprovals({
+    config, stages, systemApprovals, approvals: [...fixtures.approvals, ...decisions],
+  });
 
   const run_id = computeRunId({
     pipeline: stages,
@@ -141,11 +164,11 @@ export function buildRun({
  * seed is recorded in the inputs file so a replay recomputes the id exactly the way the run did,
  * rather than guessing which convention was in force.
  */
-export function buildLiveRun({ signals, config, stages = pipeline, fetch, model, clock, decisions = [] }) {
+export function buildLiveRun({ signals, config, stages = pipeline, fetch, model, clock, decisions = [], systemApprovals = [] }) {
   // Checked BEFORE the run id, which serialises the config: a ceiling of Infinity or NaN used to die
   // there as a bare TypeError rather than the LEAD_CEILING_MISSING the README names (fix wave 1, M6).
   ceilingOf(config, stages, { billing: bills(fetch) || bills(model) });
-  const runConfig = { ...config, queue: { ...config.queue, approvals: [...decisions] } };
+  const runConfig = withApprovals({ config, stages, systemApprovals, approvals: [...decisions] });
   const recordingsSeed = {};
   const run_id = computeRunId({
     pipeline: stages,
@@ -181,13 +204,17 @@ export function buildReplayRun(inputs, stages = pipeline) {
     signals: inputs.signals,
     recordings: inputs.recordings_seed ?? {},
   });
+  // A capture that names no approval mode was made before there was a choice, and per-draft was the only
+  // behaviour then. The run id above is computed from the capture as it was written.
+  const { queue } = inputs.config;
+  const config = queue?.approval === undefined ? { ...inputs.config, queue: { ...queue, approval: PER_DRAFT } } : inputs.config;
   const ledger = new Ledger();
   const ctx = createContext({
     ledger,
     clock: recordedClock(inputs.clock ?? []),
     fetch: recordedFetcher(inputs.recordings ?? {}),
     model: recordedModel(inputs.recordings ?? {}),
-    config: inputs.config,
+    config,
     run_id,
   });
   return { run_id, ledger, ctx, stages, signals: inputs.signals };

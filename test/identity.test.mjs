@@ -17,6 +17,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { loadFixtures, buildRun } from '../src/runner.mjs';
+import { perDraftConfig } from './helpers/approval.mjs';
 import { runPipeline } from '../src/kernel.mjs';
 import { signPayload } from '../src/stages/ingest.mjs';
 import { FIXTURE_SECRET } from '../src/config.mjs';
@@ -29,7 +30,8 @@ function twinOf(signal, newId) {
 
 async function runWith(signals) {
   const fixtures = loadFixtures();
-  const built = buildRun({ fixtures: { ...fixtures, signals } });
+  // Per-draft approval, because the property below is that ONE recorded approval is used once.
+  const built = buildRun({ fixtures: { ...fixtures, signals }, config: perDraftConfig });
   const report = await runPipeline({
     stages: built.stages,
     signals: built.signals,

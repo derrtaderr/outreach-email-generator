@@ -16,6 +16,7 @@ import { Journal } from '../src/inbound/journal.mjs';
 import { tick } from '../src/inbound/engine.mjs';
 import { main } from '../src/cli.mjs';
 import { eventOf, world, run, T0 } from './helpers/inbound-world.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const lines = (path) => readFileSync(path, 'utf8').split('\n').filter(Boolean);
 const mismatch = (error) => {
@@ -82,7 +83,7 @@ test('I2: recovery after truncation does not repost: every post that tick is loo
 test('I2: the CLI refuses a truncated journal, and --recover finishes it without a second post', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'signal-desk-head-'));
   const output = [];
-  const cli = (argv) => main({ argv, cwd, env: {}, out: (l) => output.push(l), err: (l) => output.push(l), now: () => T0 });
+  const cli = (argv) => main({ argv, cwd, env: PER_DRAFT_ENV, out: (l) => output.push(l), err: (l) => output.push(l), now: () => T0 });
   await cli(['run']);
   assert.equal(await cli(['inbound', '--at', T0]), 0);
   const path = join(cwd, 'runs', 'inbound-fixture', 'journal.jsonl');

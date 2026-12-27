@@ -13,8 +13,8 @@
 //
 // WHAT DOES NOT CHANGE, and this list is the more important one. The stage sequence. The gate's
 // deterministic rules. The redaction passes. The injection rule. The claim-grounding check. The
-// approval queue and its hash binding. The handoff adapter that writes and never sends. Earned
-// autonomy, still off. A live draft faces exactly the gates a fixture draft faces, which is what
+// approval rule and the draft hash binding. The handoff adapter that writes and never sends. A live
+// draft faces exactly the gates a fixture draft faces, which is what
 // makes the fixture demo evidence about the live path rather than a separate story.
 //
 // THE CLOCK START IS IN CONFIG, and that is load-bearing rather than incidental. The run id is a
