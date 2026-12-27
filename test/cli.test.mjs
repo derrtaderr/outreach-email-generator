@@ -261,17 +261,19 @@ test('replay reports the sealed summary, so the run outcome is readable from the
 
 test('a handoff artifact is named per lead AND per draft', () => {
   withTempRuns((dir) => {
+    cli(['approve-system', '--by', 'dana.reviewer'], { cwd: dir });
     const output = cli(['run'], { cwd: dir });
     const runId = output.match(/run-[0-9a-f]{12}/)[0];
     const files = readdirSync(join(dir, 'runs', runId, 'handoffs'));
-    assert.equal(files.length, 1);
-    assert.match(files[0], /^lead-[0-9a-f]{12}-draft-[0-9a-f]{16}\.json$/);
+    assert.equal(files.length, 2);
+    for (const file of files) assert.match(file, /^lead-[0-9a-f]{12}-draft-[0-9a-f]{16}\.json$/);
   });
 });
 
 test('re-running into the same directory rewrites identical bytes rather than refusing', () => {
   // The filename is content-addressed, so an identical re-run is idempotent, not a collision.
   withTempRuns((dir) => {
+    cli(['approve-system', '--by', 'dana.reviewer'], { cwd: dir });
     const output = cli(['run'], { cwd: dir });
     const runId = output.match(/run-[0-9a-f]{12}/)[0];
     const path = join(dir, 'runs', runId, 'handoffs', readdirSync(join(dir, 'runs', runId, 'handoffs'))[0]);
@@ -285,6 +287,7 @@ test('an export refuses to overwrite a DIFFERENT artifact at the same path', () 
   // Proven through the real CLI process, since this is a guard on a filesystem write and a
   // unit test of the helper alone would not show that the run path uses it.
   withTempRuns((dir) => {
+    cli(['approve-system', '--by', 'dana.reviewer'], { cwd: dir });
     const output = cli(['run'], { cwd: dir });
     const runId = output.match(/run-[0-9a-f]{12}/)[0];
     const handoffDir = join(dir, 'runs', runId, 'handoffs');

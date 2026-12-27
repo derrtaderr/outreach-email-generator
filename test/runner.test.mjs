@@ -5,6 +5,7 @@ import { join } from 'node:path';
 
 import { loadFixtures, computeRunId, executeFixtureRun, buildRun, FIXTURES_DIR } from '../src/runner.mjs';
 import { defaultConfig, pipeline } from '../src/config.mjs';
+import { approvedFixtureRun, perDraftFixtureRun } from './helpers/approval.mjs';
 
 test('loadFixtures reads every signal file in the corpus', () => {
   const { signals } = loadFixtures();
@@ -56,15 +57,15 @@ test('the fixture run reaches a terminal state for every signal in the corpus', 
   assert.equal(report.summary.total, signals.length);
 });
 
-test('the fixture run exercises all three verdicts, so the demo shows the whole contract', async () => {
-  const { report } = await executeFixtureRun();
+test('the fixture run exercises all three verdicts across its two approval modes', async () => {
+  const { report } = await perDraftFixtureRun();
   assert.ok(report.summary.PASS >= 1, 'at least one lead reaches handoff');
   assert.ok(report.summary.REFUSE >= 1, 'at least one lead is refused');
   assert.ok(report.summary.NEEDS_HUMAN >= 1, 'at least one lead parks for a human');
 });
 
 test('every one of the eight stages executes at least once in the fixture run', async () => {
-  const { ledger } = await executeFixtureRun();
+  const { ledger } = await approvedFixtureRun();
   const stagesSeen = new Set(ledger.entries().map((e) => e.stage));
   for (const stage of pipeline) {
     assert.ok(stagesSeen.has(stage.name), `stage ${stage.name} ran in the fixture demo`);
@@ -84,7 +85,7 @@ test('the ledger the run produced verifies as an unbroken chain', async () => {
 });
 
 test('a lead that reaches handoff carries a dry-run artifact that was not sent', async () => {
-  const { report } = await executeFixtureRun();
+  const { report } = await approvedFixtureRun();
   const delivered = report.leads.filter((l) => l.final_status === 'PASS');
   assert.ok(delivered.length >= 1);
   for (const lead of delivered) {
@@ -265,13 +266,15 @@ test('a run with no recordings at all still has an id, which is the live-mode ca
 });
 
 test('buildRun folds the corpus recordings into the id it computes', async () => {
-  const { run_id } = buildRun();
+  const { run_id, ctx } = buildRun();
   const fixtures = loadFixtures();
+  const { system } = ctx.config.queue;
+  assert.match(system.version, /^system-[0-9a-f]{16}$/, 'the version of the system is an input too');
   assert.equal(
     run_id,
     computeRunId({
       pipeline,
-      config: { ...defaultConfig, queue: { ...defaultConfig.queue, approvals: [...fixtures.approvals] } },
+      config: { ...defaultConfig, queue: { ...defaultConfig.queue, approvals: [...fixtures.approvals], system } },
       signals: fixtures.signals,
       recordings: fixtures.recordings,
     }),

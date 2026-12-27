@@ -2,7 +2,7 @@
 name: signal-desk flow map
 read_by: vibecodepm:ship-check and the user-advocate walk before any signal-desk release, and any session adding a CLI verb or a stage
 milestone: M4
-status: current, matches the build at lane/row157-inbound-last-mile (M4, the lead ceiling, row 80's fixes, and row 157's inbound last mile)
+status: current, matches the build at lane/row157-inbound-last-mile (M4, the lead ceiling, row 80's fixes, row 157's inbound last mile, and system approval of 2026-12-27)
 date: 2026-11-16
 supersedes: the M3 flow map, whose "cannot run against live data" line this milestone removes
 ---
@@ -69,17 +69,18 @@ clone, and M1 shipped a next-step hint that used it.
 2. **Verify it is alive.** `npm test` goes green. Zero install, so this takes seconds.
 3. **Run the demo.** `node bin/signal-desk.mjs run` executes fourteen fixture signals through
    eight stages.
-4. **Read the summary.** One lead passed to handoff, one waits for a human, twelve were refused,
-   each refusal naming its reason code. The interesting number is that most of the corpus did
-   not get through, and that the refusals come from five different stages rather than one.
+4. **Read the summary.** Nothing passed. Eleven leads were refused by a named rule, and three good
+   ones stopped with `SYSTEM_NOT_APPROVED`. The last lines say what to type next.
+   **Approve once.** `approve-system` shows the test batch and every draft it wrote. With `--by` it
+   records the approval. `run` again: two leads reach handoff, twelve are refused, none waits.
 5. **Inspect one decision.** `explain <lead>` prints that lead's whole trail, stage by stage,
-   with the evidence each stage stood on and the human approval recorded as `actor: human`,
-   naming the draft hash it authorised.
+   with the evidence each stage stood on. The queue line names the system version, who approved it
+   and when, with `actor: system`, because no person read that draft.
 6. **Inspect a refusal.** `explain sig-9001` shows the malformed webhook stopping at ingest.
    `explain <lead>` on the orbital lead shows the gate refusing an ungrounded prose claim and
    naming the assertion it could not ground.
-7. **Act on what is parked.** `queue` lists the waiting draft with its content hash.
-   `approve <id>` records a decision. `run` again, and that lead reaches handoff.
+7. **Change something.** Edit a rule in `src/config.mjs` and `run`: every good draft stops with
+   `SYSTEM_VERSION_CHANGED` until the new version is approved.
 8. **Prove it is reproducible.** `replay <run>` verifies the hash chain, checks the terminal
    seal, and re-executes the run, reporting all three checks separately.
 9. **See it all at once.** `dashboard` writes one self-contained HTML file beside the ledger.
@@ -100,11 +101,25 @@ kernel writes a verdict entry for every stage execution.
 
 | State | What the user sees | How they got here |
 |---|---|---|
-| Delivered | A trail ending `PASS at handoff`, including a `human` actor line | Approved, and every gate passed |
-| Parked | A trail ending `NEEDS_HUMAN at queue` | No decision covers this draft |
+| Delivered | A trail ending `PASS at handoff`, naming the approval it stood on | The system version is approved, and every check passed |
+| Parked | A trail ending `NEEDS_HUMAN at queue` | Per-draft approval only: no decision covers this draft |
 | Refused | A trail ending `REFUSE at <stage>` with a reason code and detail | Any stage refused |
 
-### The approval workflow, new in M2
+### System approval, the default
+
+| State | What the user sees | How they leave it |
+|---|---|---|
+| Nothing approved | Every good draft refuses `SYSTEM_NOT_APPROVED`, zero handoffs | `approve-system --by <name>` |
+| Batch shown | Results, drafts, and "Nothing recorded" | Add `--by <name>` |
+| Batch failed | `SYSTEM_TEST_FAILED`, exit 1, nothing recorded | Fix the system, test again |
+| Approved | "approved by", and where it was recorded | Nothing to do |
+| Version changed | Every good draft refuses `SYSTEM_VERSION_CHANGED`, naming both versions | Test and approve again |
+| Run not usable as a batch | `TEST_BATCH_UNREADABLE`, exit 1 | Run the test leads again |
+
+Live is the same loop: `run --live` on a few test leads, `approve-system --run <run-id> --by <name>`,
+then `run --live`. The approval step reads the paid run and calls nothing.
+
+### Per-draft approval, the option (`SIGNAL_DESK_APPROVAL=per-draft`)
 
 | State | What the user sees | How they got here | How they leave it |
 |---|---|---|---|
@@ -225,7 +240,7 @@ with the ledger recording PASS.
 | `SOURCE_INSECURE` | a payload cited a plaintext URL |
 | `EVIDENCE_FUTURE_DATED` | a source claimed a record from the future |
 
-### The live approval loop
+### The live approval loop, per-draft
 
 The same four steps as the fixture loop, and the whole point is that it IS the same loop:
 
@@ -511,14 +526,13 @@ Approve anything from the dashboard. Deliberate and permanent, per DESIGN.md's n
 milestone away. The page is a view of the ledger; decisions are made at the command line.
 
 Send anything, ever. Non-scope by design, in every milestone. The adapters render files, and live
-mode changed nothing about that: a live draft parks at the same approval queue.
+mode changed nothing about that: a live draft stops at the same boundary.
 
 Receive a webhook. There is no HTTP server, and its absence is argued rather than deferred — see
 src/live/signals.mjs. Live ingest reads files, which exercises every ingest discipline the design
 names. A user who wants an endpoint already has one and can write its body to a file.
 
-Turn on earned autonomy. The hook exists so the code path is reviewable and it ships off, in live
-mode exactly as in fixture mode.
+Approve a system version whose test batch failed. There is no flag for it.
 
 **The boundary M3 named here, now closed.** M3 said the prompt-injection fixture influenced
 nothing, for a structural reason rather than a defensive one: fixture drafting is a template fill,

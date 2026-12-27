@@ -13,14 +13,14 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { executeFixtureRun } from '../src/runner.mjs';
+import { approvedFixtureRun } from './helpers/approval.mjs';
 import { parseLedger, verifyChain } from '../src/ledger.mjs';
 import { pipeline } from '../src/config.mjs';
 
 const GOLDEN_PATH = join(dirname(fileURLToPath(import.meta.url)), 'golden', 'fixture-run.jsonl');
 const golden = readFileSync(GOLDEN_PATH, 'utf8');
 const goldenEntries = parseLedger(golden);
-const run = await executeFixtureRun();
+const run = await approvedFixtureRun();
 
 test('the fixture run reproduces the golden ledger byte for byte', () => {
   assert.equal(
@@ -56,9 +56,9 @@ test('every stage in the pipeline appears in the golden ledger', () => {
   }
 });
 
-test('the golden ledger records all three verdicts', () => {
+test('the golden ledger passes or refuses every lead, and none waits for a person', () => {
   const verdicts = new Set(goldenEntries.map((e) => e.verdict));
-  assert.deepEqual([...verdicts].sort(), ['NEEDS_HUMAN', 'PASS', 'REFUSE']);
+  assert.deepEqual([...verdicts].sort(), ['PASS', 'REFUSE']);
 });
 
 test('the golden ledger pins the exact refusals, so a silently relaxed rule is caught', () => {
@@ -106,25 +106,24 @@ test('the golden run distinguishes a replayed signal from a second signal for on
   assert.deepEqual(ingestRefusals, ['DUPLICATE_LEAD', 'DUPLICATE_SIGNAL', 'MALFORMED_PAYLOAD']);
 });
 
-test('the golden ledger pins which leads park for a human', () => {
-  const parked = goldenEntries.filter((e) => e.verdict === 'NEEDS_HUMAN');
-  assert.equal(parked.length, 1);
-  assert.equal(parked[0].stage, 'queue');
-  assert.deepEqual(parked[0].reason_codes, ['AWAITING_APPROVAL']);
+test('the golden ledger names one approved system version on every draft that went through', () => {
+  const approved = goldenEntries.filter((e) => e.reason_codes.includes('SYSTEM_APPROVED'));
+  assert.equal(approved.length, 2);
+  assert.equal(new Set(approved.map((e) => e.system_version)).size, 1);
+  for (const entry of approved) assert.equal(entry.actor, 'system', 'no line claims a person read the draft');
 });
 
-test('the golden ledger records exactly one human actor decision per recorded approval', () => {
+test('the only human line in the golden ledger is the rejection, which still stops its lead', () => {
   const humanEntries = goldenEntries.filter((e) => e.actor === 'human');
-  assert.equal(humanEntries.length, 2, 'one approval and one rejection');
   assert.deepEqual(
     humanEntries.map((e) => e.reason_codes[0]).sort(),
-    ['APPROVED_BY_HUMAN', 'REJECTED_BY_HUMAN'],
+    ['REJECTED_BY_HUMAN'],
   );
 });
 
-test('exactly one lead reaches handoff in the golden run', () => {
+test('exactly two leads reach handoff in the golden run', () => {
   const handoffs = goldenEntries.filter((e) => e.stage === 'handoff' && e.verdict === 'PASS');
-  assert.equal(handoffs.length, 1);
+  assert.equal(handoffs.length, 2);
 });
 
 test('the golden ledger carries no absolute path and no wall-clock timestamp', () => {

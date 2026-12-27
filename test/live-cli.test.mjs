@@ -25,6 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 import { main } from '../src/cli.mjs';
 import { signRaw } from '../src/stages/ingest.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'signal-desk.mjs');
@@ -226,7 +227,7 @@ test('a live run drafts with the model, gates it, and seals a ledger', async () 
   const { code, stdout } = await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport });
 
   assert.equal(code, 0);
-  assert.match(stdout, /1 awaiting a human/, 'the send boundary holds: a live draft still parks');
+  assert.match(stdout, /0 passed to handoff/, 'the send boundary holds: nothing goes out unapproved');
   assert.match(stdout, /Nothing was sent/);
 
   const runId = readFileSync(join(runs, 'latest'), 'utf8').trim();
@@ -237,7 +238,7 @@ test('a live run drafts with the model, gates it, and seals a ledger', async () 
   const gate = entries.find((entry) => entry.stage === 'gate');
   assert.ok(gate, 'the live draft reached the gate');
   assert.equal(gate.verdict, 'PASS', 'and passed the same three-part gate a fixture draft faces');
-  assert.ok(entries.some((entry) => entry.reason_codes.includes('AWAITING_APPROVAL')));
+  assert.ok(entries.some((entry) => entry.reason_codes.includes('SYSTEM_NOT_APPROVED')));
   assert.ok(entries.some((entry) => entry.reason_codes.includes('RUN_SEALED')));
 });
 
@@ -434,7 +435,7 @@ test('dlq --replay re-feeds the retained bytes, and a fixed signal then passes',
     argv: ['dlq', '--replay'],
   });
   assert.equal(replayed.code, 0);
-  assert.match(replayed.stdout, /1 awaiting a human/);
+  assert.match(replayed.stdout, /SYSTEM_NOT_APPROVED/, 'it passed every check and met the same boundary');
 });
 
 test('an empty dlq says so plainly rather than printing nothing', () => {
@@ -467,7 +468,7 @@ test('run --live -> approve -> run --live reaches handoff, and the loop closes',
   writeSignal(signals, '0001', signalBody());
   const fake = fakeTransport({ draft: GOOD_DRAFT, verdict: GOOD_VERDICT });
 
-  const first = await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport });
+  const first = await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport, env: PER_DRAFT_ENV });
   assert.match(first.stdout, /1 awaiting a human/);
   assert.match(first.stdout, /0 passed to handoff/);
 
@@ -475,17 +476,17 @@ test('run --live -> approve -> run --live reaches handoff, and the loop closes',
   // decision needs neither.
   const queued = execFileSync(process.execPath, [BIN, 'queue'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   const hash = /\b(draft-[0-9a-f]+)\b/.exec(queued)[1];
 
   const approved = execFileSync(process.execPath, [BIN, 'approve', hash], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   assert.match(approved, /approved/);
 
-  const second = await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport });
+  const second = await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport, env: PER_DRAFT_ENV });
   assert.match(second.stdout, /1 passed to handoff/, 'the approval is honoured on the next live run');
   assert.match(second.stdout, /0 awaiting a human/);
 
@@ -502,16 +503,16 @@ test('the approve hint tells a LIVE operator to run --live, not run', async () =
   const signals = tmp('live-hint-signals');
   writeSignal(signals, '0001', signalBody());
   const fake = fakeTransport({ draft: GOOD_DRAFT, verdict: GOOD_VERDICT });
-  await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport });
+  await liveRun({ signalsDir: signals, runsDir: runs, transport: fake.transport, env: PER_DRAFT_ENV });
 
   const queued = execFileSync(process.execPath, [BIN, 'queue'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   const hash = /\b(draft-[0-9a-f]+)\b/.exec(queued)[1];
   const approved = execFileSync(process.execPath, [BIN, 'approve', hash], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
 
   assert.match(approved, /run --live/, 'the hint names the mode the draft came from');
@@ -521,16 +522,16 @@ test('a FIXTURE approval still points at plain run, so the hint is mode-aware an
   const runs = tmp('fixture-hint');
   execFileSync(process.execPath, [BIN, 'run'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   const queued = execFileSync(process.execPath, [BIN, 'queue'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   const hash = /\b(draft-[0-9a-f]+)\b/.exec(queued)[1];
   const approved = execFileSync(process.execPath, [BIN, 'approve', hash], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
 
   assert.match(approved, /signal-desk\.mjs run$/m);
@@ -588,27 +589,27 @@ test('every flag the CLI genuinely accepts still works', () => {
   const runs = tmp('flag-good');
   const stdout = execFileSync(process.execPath, [BIN, 'run'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   assert.match(stdout, /14 signals in total/);
 
   const queued = execFileSync(process.execPath, [BIN, 'queue'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   const hash = /\b(draft-[0-9a-f]+)\b/.exec(queued)[1];
 
   // --note and --by on a decision, --replay on dlq, --signals on a live run.
   const rejected = execFileSync(process.execPath, [BIN, 'reject', hash, '--note', 'not now', '--by', 'operator'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   assert.match(rejected, /rejected/);
   assert.match(rejected, /operator/);
 
   const dlq = execFileSync(process.execPath, [BIN, 'dlq', '--replay'], {
     encoding: 'utf8',
-    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs },
+    env: { PATH: process.env.PATH, SIGNAL_DESK_RUNS_DIR: runs, ...PER_DRAFT_ENV },
   });
   assert.match(dlq, /nothing is dead-lettered/);
 });

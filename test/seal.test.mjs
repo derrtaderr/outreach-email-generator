@@ -13,10 +13,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { executeFixtureRun } from '../src/runner.mjs';
+import { approvedFixtureRun } from './helpers/approval.mjs';
 import { Ledger, verifyChain, parseLedger, isSealed, sealOf, GENESIS_PREV } from '../src/ledger.mjs';
 
-const run = await executeFixtureRun();
+const run = await approvedFixtureRun();
 const entries = run.ledger.entries();
 
 // --- the hole, reproduced ---------------------------------------------------------------
@@ -101,7 +101,7 @@ test('the seal is a valid ledger entry like any other', () => {
 });
 
 test('the seal is deterministic, so a sealed run still replays byte for byte', async () => {
-  const second = await executeFixtureRun();
+  const second = await approvedFixtureRun();
   assert.equal(run.ledger.toJSONL(), second.ledger.toJSONL());
   assert.equal(sealOf(entries).hash, sealOf(second.ledger.entries()).hash);
 });

@@ -191,6 +191,15 @@ export function buildDashboardView(entries) {
       reason_codes: entry.reason_codes,
     }));
 
+  // System approvals the run stood on, one row per version, with how many drafts went through on it. The
+  // actor on those entries is `system`: a person approved the version and code checked each draft.
+  const systemApprovals = [];
+  for (const entry of body.filter((candidate) => candidate.reason_codes.includes('SYSTEM_APPROVED'))) {
+    const known = systemApprovals.find((row) => row.system_version === entry.system_version);
+    if (known !== undefined) known.drafts += 1;
+    else systemApprovals.push({ system_version: entry.system_version ?? '', by: entry.by ?? '', at: entry.at ?? '', drafts: 1 });
+  }
+
   const leadIds = [];
   for (const entry of body) {
     if (entry.lead_id === SEAL_LEAD_ID) continue;
@@ -215,6 +224,7 @@ export function buildDashboardView(entries) {
     refusals,
     gate,
     decisions,
+    system_approvals: systemApprovals,
     leads,
     // The canonical serialiser, so the block on the page is byte-identical to the file on
     // disk. A dashboard that showed a DIFFERENT rendering of the same entries would be a
@@ -332,7 +342,7 @@ function gateSection(view) {
 function decisionSection(view) {
   const body =
     view.decisions.length === 0
-      ? `<p class="empty">No human decided anything in this run. Every survivor is still parked.</p>`
+      ? `<p class="empty">No human decided on a single draft in this run.</p>`
       : `<div class="scroll"><table>
            <thead>${row(['Decision', 'Draft', 'Lead', 'By', 'At', 'Note'], 'th')}</thead>
            <tbody>${view.decisions
@@ -349,14 +359,24 @@ function decisionSection(view) {
              .join('')}</tbody>
          </table></div>`;
 
+  const system = view.system_approvals
+    .map(
+      (approval) =>
+        `<p>System <code>${e(approval.system_version)}</code> was approved by ${e(approval.by)} at
+          <span class="ts">${e(approval.at)}</span>. Code checked each draft, and ${e(approval.drafts)}
+          went through on that approval. No person read them here.</p>`,
+    )
+    .join('');
+
   return section(
     'decisions',
     'Human decisions',
-    `<p class="note">A decision binds to the draft's content hash, never to the lead. Edit one
+    `${system}
+     <p class="note">A decision binds to the draft's content hash, never to the lead. Edit one
       character of a draft and the decision above stops covering it.</p>
      ${body}
-     <p class="note readonly">This page is a read-only view of the ledger. Decisions are made at
-       the command line, with <code>node bin/signal-desk.mjs approve &lt;draft-hash&gt;</code>,
+     <p class="note readonly">This page is a read-only view of the ledger. Approvals are made at
+       the command line, with <code>node bin/signal-desk.mjs approve-system</code>,
        and nothing here can change one.</p>`,
   );
 }

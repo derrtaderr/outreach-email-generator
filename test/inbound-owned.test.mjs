@@ -13,6 +13,7 @@ import { parseRotationConfig } from '../src/inbound/rotation.mjs';
 import { Journal } from '../src/inbound/journal.mjs';
 import { fold } from '../src/inbound/engine.mjs';
 import { eventOf, world, run, minutesAfter } from './helpers/inbound-world.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const OWNERS = ['o-ana', 'o-ben', 'o-cy', 'o-human'];
 const humanOwned = () => fakeHubSpot({
@@ -97,7 +98,7 @@ test('I1: --plan says the contact is read first and an owner the tool did not wr
   const { join } = await import('node:path');
   const cwd = mkdtempSync(join(tmpdir(), 'signal-desk-owned-'));
   const lines = [];
-  const cli = (argv) => main({ argv, cwd, env: {}, out: (l) => lines.push(l), err: (l) => lines.push(l), now: () => '2026-03-01T09:00:00.000Z' });
+  const cli = (argv) => main({ argv, cwd, env: PER_DRAFT_ENV, out: (l) => lines.push(l), err: (l) => lines.push(l), now: () => '2026-03-01T09:00:00.000Z' });
   await cli(['run']);
   writeFileSync(join(cwd, 'inbound.json'), JSON.stringify({ response_minutes: 30, pools: { 'ae-round-robin': [{ id: 'ana', hubspot_owner_id: '1001', slack_user_id: 'U0001' }] } }));
   lines.length = 0;

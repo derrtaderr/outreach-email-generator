@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { main } from '../src/cli.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const HS_TOKEN = 'pat-na2-canary-HUBSPOT-DO-NOT-LOG-91ab';
 const SL_TOKEN = 'xoxb-canary-SLACK-DO-NOT-LOG-44cd';
@@ -19,7 +20,7 @@ const later = (minutes) => new Date(Date.parse(T0) + minutes * 60000).toISOStrin
 
 function sandbox() {
   const cwd = mkdtempSync(join(tmpdir(), 'signal-desk-inbound-cli-'));
-  return { cwd, env: {} };
+  return { cwd, env: { ...PER_DRAFT_ENV } };
 }
 
 async function cli(box, argv, extra = {}) {
@@ -288,3 +289,15 @@ test('a tampered journal is refused and nothing is called', async () => {
   assert.match(result.err, /JOURNAL_TAMPERED/);
 });
 
+
+test('under an approved system the rep is told that no person has read the draft', async () => {
+  const box = { ...sandbox(), env: {} };
+  await cli(box, ['run']);
+  assert.match((await cli(box, ['inbound', '--at', T0])).out, /nothing to do/, 'nothing approved, so nobody is told anything');
+  await cli(box, ['approve-system', '--by', 'dana.reviewer']);
+  await cli(box, ['run']);
+  assert.equal((await cli(box, ['inbound', '--at', T0])).code, 0);
+  const slack = readFileSync(join(box.cwd, 'runs', 'inbound-fixture', 'slack.json'), 'utf8');
+  assert.match(slack, /System approved by: dana\.reviewer\. Code checked this draft; no person has read it yet/);
+  assert.doesNotMatch(slack, /Draft approved by/);
+});

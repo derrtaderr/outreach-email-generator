@@ -1,4 +1,5 @@
-// The CLI. Ten verbs: run, run --live, queue, approve, reject, explain, replay, dashboard, dlq, inbound.
+// The CLI. Eleven verbs: run, run --live, approve-system, queue, approve, reject, explain, replay, dashboard,
+// dlq, inbound.
 //
 // This is where bytes reach disk. Stages do no I/O and the kernel writes only to an
 // in-memory ledger, so putting every write in one place keeps the rest of the system
@@ -7,10 +8,11 @@
 //
 // THE APPROVAL LOOP, which is the shape of the whole tool:
 //
-//   run      composes drafts, gates them, and parks the survivors
-//   queue    lists what is parked, with the content hash of each draft
-//   approve  records a human decision BOUND TO THAT HASH
-//   run      again; the approved draft is the only thing that moves
+//   run             composes drafts and gates them. Nothing goes further until the system is approved
+//   approve-system  shows a test batch and records one person's approval of this system version
+//   run             again, and from now on; every draft that passes every check goes through
+//
+// With approval set to 'per-draft' the middle step is `queue` then `approve`, once for each draft.
 
 import { mkdirSync, writeFileSync, readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
@@ -54,6 +56,11 @@ import {
   decisionsPath,
   decisionFor,
 } from './decisions.mjs';
+import { approvalMode, PER_DRAFT, SYSTEM, standingApproval, SYSTEM_STOPS } from './approval.mjs';
+import { appendSystemApproval, loadSystemApprovals, systemApprovalsPath } from './system-approval.mjs';
+import { systemVersion } from './system-version.mjs';
+import { fixtureBatch, runBatch, heldFilename, HELD_DIR } from './test-batch.mjs';
+import { defaultConfig, pipeline } from './config.mjs';
 import { runPipeline } from './kernel.mjs';
 import { parseLedger, verifyChain, isSealed, sealOf } from './ledger.mjs';
 import { adapters } from './adapters.mjs';
@@ -68,8 +75,9 @@ inspected, replayed, or refused.
 Usage:
   node bin/signal-desk.mjs run            Run the keyless fixture pipeline and write a ledger
   node bin/signal-desk.mjs run --live     Run real signals against real sources and a real model
-  node bin/signal-desk.mjs queue          List drafts parked for a human, with their hashes
-  node bin/signal-desk.mjs approve <id>   Approve a parked draft, binding to its content
+  node bin/signal-desk.mjs approve-system Show the test batch, then approve this system once with --by
+  node bin/signal-desk.mjs queue          List drafts parked for a human (per-draft approval only)
+  node bin/signal-desk.mjs approve <id>   Approve a parked draft (per-draft approval only)
   node bin/signal-desk.mjs reject <id>    Reject a parked draft, with an optional --note
   node bin/signal-desk.mjs explain <lead> Print the full decision trail for one lead
   node bin/signal-desk.mjs replay <run>   Re-execute a run and verify its ledger still matches
@@ -83,6 +91,7 @@ and give each value flag once: a repeated one is refused rather than guessed at.
 one dash or a typographic dash (-plan, —plan) is refused, and so is any word a verb does not take.
 
   run       --live, --signals <dir>, --max-leads <n>, --plan
+  approve-system  --by <name>, --note <text>, --run <live run id>
   approve   --by <name>, --note <text>
   reject    --by <name>, --note <text>
   dlq       --replay, --max-leads <n>
@@ -93,8 +102,13 @@ not on PATH in a fresh clone.
 
 <id> is a draft hash or a lead id, and any unambiguous prefix of either will do.
 
-An approval binds to the draft's CONTENT, never to the lead. Edit the draft and the old
-decision stops covering it, so the lead parks again rather than going out unread.
+You approve the SYSTEM once: its config, prompts, rules and model id, as one hash. After that
+code checks every draft. One that passes goes through and one that fails stops with a reason
+code. Change any part of the system and everything stops until you approve the new version.
+With nothing approved, nothing is handed off.
+
+To approve each draft instead, export SIGNAL_DESK_APPROVAL=per-draft or set queue.approval in
+src/config.mjs. That approval binds to the draft's CONTENT: edit the draft and it parks again.
 
 Runs are written to ./runs/<run-id>/. The fixture demo needs no API key and no network.
 This tool never sends mail; handoffs are written as dry-run JSON.
@@ -173,6 +187,23 @@ export function writeArtifact(path, contents) {
   writeFileSync(path, contents);
 }
 
+// --- who approves ------------------------------------------------------------------------
+
+export const APPROVAL_VARIABLE = 'SIGNAL_DESK_APPROVAL';
+
+// The config with the approval mode this command runs under, or null after printing the refusal.
+function configFor(env, err, config = defaultConfig) {
+  const approval = env[APPROVAL_VARIABLE] ?? config.queue.approval;
+  try {
+    approvalMode({ approval });
+  } catch {
+    err(`APPROVAL_MODE_INVALID: approval is ${JSON.stringify(approval)}, and must be "${SYSTEM}" or "${PER_DRAFT}".`);
+    err(`Set it with ${APPROVAL_VARIABLE} or with queue.approval in src/config.mjs. Nothing was run.`);
+    return null;
+  }
+  return { ...config, queue: { ...config.queue, approval } };
+}
+
 // --- run -------------------------------------------------------------------------------
 
 async function verbRun({ args, out, err, env, cwd }) {
@@ -195,10 +226,16 @@ async function verbRun({ args, out, err, env, cwd }) {
     err('Did you mean: node bin/signal-desk.mjs run --live --signals <dir>');
     return 2;
   }
+  const config = configFor(env, err);
+  if (config === null) return 2;
   const base = runsDir(env, cwd);
-  // Decisions a human recorded with `approve` / `reject`, layered over the shipped corpus. A
-  // fresh clone has none, which is what keeps the README's example output true for everyone.
-  const { run_id, ledger, report } = await executeFixtureRun({ decisions: loadDecisions(base) });
+  // What people approved, layered over the shipped corpus. A fresh clone has none of it, which is
+  // what keeps the README's example output true for everyone.
+  const { run_id, ledger, report } = await executeFixtureRun({
+    config,
+    decisions: loadDecisions(base),
+    systemApprovals: loadSystemApprovals(base),
+  });
 
   // No inputs file. A fixture run's inputs are the committed corpus, so writing a copy of them
   // into the run directory would duplicate the repo and invite the two to disagree. A LIVE run
@@ -271,12 +308,29 @@ function writeRunArtifacts({ base, run_id, ledger, report, cwd, out, inputs, mod
     }
   }
 
+  // Drafts that passed every check and stopped because this system version is not approved. They are
+  // what `approve-system --run` shows a person, so they are kept whole. Nothing hands them off later.
+  const held = heldBySystem(report);
+  if (held.length > 0) {
+    const heldDir = join(dir, HELD_DIR);
+    mkdirSync(heldDir, { recursive: true });
+    for (const { lead_id, output } of held) {
+      writeArtifact(
+        join(heldDir, heldFilename(lead_id, output.draft_hash)),
+        `${JSON.stringify({ lead_id, draft_hash: output.draft_hash, run_id, draft: output.draft }, null, 2)}\n`,
+      );
+    }
+  }
+
   writeFileSync(join(base, LATEST_POINTER), `${run_id}\n`);
 
   const show = (path) => relative(cwd, path) || path;
   reportRun({ out, run_id, report, show, dir, handoffDir, handed, mode });
   return { dir, handed };
 }
+
+const heldBySystem = (report) =>
+  report.leads.filter((lead) => lead.final_stage === 'queue' && SYSTEM_STOPS.includes(lead.reason_codes[0]));
 
 function reportRun({ out, run_id, report, show, dir, handoffDir, handed, mode }) {
   out(`run ${run_id}`);
@@ -304,7 +358,12 @@ function reportRun({ out, run_id, report, show, dir, handoffDir, handed, mode })
   if (report.summary.NEEDS_HUMAN > 0) {
     out(`  Act on what is parked with: node bin/signal-desk.mjs queue`);
   }
-  void mode;
+  const held = heldBySystem(report).length;
+  if (held > 0) {
+    out('');
+    out(`  ${held} draft(s) passed every check and stopped, because this version of the system is not approved.`);
+    out(`  See the test batch and approve it once: node bin/signal-desk.mjs approve-system${mode === 'live' ? ` --run ${run_id}` : ''}`);
+  }
 }
 
 // Dead-letters what INGEST refused, and nothing else. The boundary is argued in src/live/dlq.mjs:
@@ -400,13 +459,15 @@ async function executeLive({ signals, dead, base, env, cwd, out, err, httpTransp
 
   if (ceilingRefusal({ signals, maxLeads, fromFlag, replay, err })) return 2;
 
+  const config = configFor(env, err, liveConfig({ secret, startedAt: at, model: env[MODEL_VARIABLE], maxLeads }));
+  if (config === null) return 2;
+
   // Only now has the run started. A caller's announcement printed before these checks would say a
   // replay began when it was about to be refused (CEILING-FINDINGS-SPEC minor 2).
   announce();
 
   const transport = httpTransport ?? nodeTransport();
   const clock = recordingClock();
-  const config = liveConfig({ secret, startedAt: at, model: env[MODEL_VARIABLE], maxLeads });
 
   // The CLI is the one place that holds BOTH secrets, so it is the one place that can build the
   // scrubber every transport applies to text that came from outside. See test/key-hygiene.test.mjs.
@@ -426,6 +487,7 @@ async function executeLive({ signals, dead, base, env, cwd, out, err, httpTransp
     // across the live path. The gap was in the test coverage of the composition, not in anybody's
     // understanding of the queue.
     decisions: loadDecisions(base),
+    systemApprovals: loadSystemApprovals(base),
     // No run clock here, on purpose: the transport stamps its own observation. See the note in
     // src/live/http.mjs about the replay misalignment that taught us the difference.
     fetch: createLiveFetcher({ transport, scrub }),
@@ -484,7 +546,7 @@ async function verbRunLive({ args, out, err, env, cwd, now, httpTransport }) {
   const maxLeads = maxLeadsFrom(args, err);
   if (maxLeads === null) return 2;
 
-  if (flagPresent(args, '--plan')) return planLive({ args, signalsDir, maxLeads, out, err });
+  if (flagPresent(args, '--plan')) return planLive({ args, signalsDir, maxLeads, out, err, env, base });
 
   // Read AFTER the credential check inside executeLive, so a keyless invocation touches no files.
   // The loader is passed as a thunk rather than its result for exactly that reason.
@@ -523,7 +585,9 @@ async function verbRunLive({ args, out, err, env, cwd, now, httpTransport }) {
 // the same loader and counts with the same function the refusal message uses, and it never builds a
 // transport or runs a stage, so it cannot drift into being a second live mode. No credentials: it
 // contacts nobody and verifies nothing, which is also why its counts are upper bounds.
-function planLive({ args, signalsDir, maxLeads, out, err }) {
+function planLive({ args, signalsDir, maxLeads, out, err, env, base }) {
+  const config = configFor(env, err, currentLiveConfig(env));
+  if (config === null) return 2;
   const { signals, dead, missingDir } = loadLiveSignals(signalsDir);
   if (missingDir) {
     err(`no signal directory at ${signalsDir}`);
@@ -536,6 +600,16 @@ function planLive({ args, signalsDir, maxLeads, out, err }) {
     return 2;
   }
 
+  let standing = null;
+  if (config.queue.approval === SYSTEM) {
+    try {
+      standing = systemStanding(config, base);
+    } catch (error) {
+      err(error.message);
+      return 1;
+    }
+  }
+
   const fromFlag = flagPresent(args, '--max-leads');
   const over = signals.length > maxLeads;
   const total = runRequests(signals);
@@ -544,6 +618,13 @@ function planLive({ args, signalsDir, maxLeads, out, err }) {
   out('');
   out(`  ${signals.length} payload(s) parsed${dead.length > 0 ? `, ${dead.length} that will not parse (a run would dead-letter them; they never bill)` : ''}`);
   out(`  a ceiling of ${maxLeads} lead(s), ${fromFlag ? 'from your --max-leads' : 'the default'}`);
+  if (standing !== null) {
+    out(
+      standing.ok
+        ? `  ${standing.version} is approved, so drafts that pass every check would be handed off`
+        : `  ${standing.version} is not approved, so this run would hand off nothing; it is a test batch to approve from`,
+    );
+  }
   out('');
   if (over) {
     out('  This run would be refused at start with LEAD_CEILING_EXCEEDED, which bills nothing.');
@@ -674,9 +755,125 @@ async function verbDlq(context) {
   return 0;
 }
 
+// --- approve-system ----------------------------------------------------------------------
+//
+// One person, one approval, one system version. The test batch is always shown first, and a batch with a
+// failed check cannot be approved at any flag. Without --by this only shows.
+
+// The live wiring this command would run with. No credential and no real start time, because neither is
+// part of a system version.
+function currentLiveConfig(env) {
+  return liveConfig({ startedAt: '1970-01-01T00:00:00.000Z', model: env[MODEL_VARIABLE] });
+}
+
+function systemStanding(config, base) {
+  return standingApproval({
+    version: systemVersion({ config, stages: pipeline }),
+    approvals: loadSystemApprovals(base).filter((record) => record.mode === config.mode),
+  });
+}
+
+function printBatch(out, batch, mode) {
+  out(`system ${batch.version} (${mode} mode)`);
+  out('');
+  out(batch.source === 'fixtures' ? '  test batch: the recorded fixtures' : `  test batch: your own leads, from ${batch.run_id}`);
+  out('');
+  for (const { lead_id, outcome, expected, ok } of batch.results) {
+    const got = outcome === 'PASS' ? 'passed every check' : `stopped: ${outcome}`;
+    const wanted = expected === 'PASS' ? 'a draft that passes every check' : expected;
+    out(`  ${ok ? 'ok  ' : 'FAIL'}  ${pad(shown(lead_id), 22)} ${got}${ok ? '' : `, and the test wanted ${wanted}`}`);
+  }
+  out('');
+  out(`  ${batch.results.filter((r) => r.ok).length} of ${batch.results.length} came out as they should`);
+  out('');
+  out('  What it wrote:');
+  for (const { lead_id, draft } of batch.results) {
+    if (draft === undefined) continue;
+    out('');
+    out(`  ${shown(lead_id)}  to ${shown(draft.to)}`);
+    out(`    | ${shownWhole(draft.subject)}`);
+    out('    |');
+    // Every body line is marked, so a line inside a draft cannot pass for one this tool printed.
+    for (const line of draft.body.split('\n')) out(`    | ${shownWhole(line)}`.trimEnd());
+  }
+  out('');
+}
+
+async function verbApproveSystem({ args, out, err, env, cwd, now }) {
+  const by = flagValue(args, '--by')?.trim();
+  if (by === '') {
+    err('--by is empty. An approval records who gave it. Nothing was recorded.');
+    return 2;
+  }
+  const runId = flagValue(args, '--run');
+  const config = configFor(env, err, runId === undefined ? defaultConfig : currentLiveConfig(env));
+  if (config === null) return 2;
+  if (config.queue.approval !== SYSTEM) {
+    err('approval is set to per-draft here, so each draft is approved on its own and there is no system approval.');
+    err('Use: node bin/signal-desk.mjs queue');
+    return 2;
+  }
+
+  const base = runsDir(env, cwd);
+  let standing;
+  let batch;
+  try {
+    standing = systemStanding(config, base);
+    if (runId === undefined) {
+      batch = await fixtureBatch({ config });
+    } else {
+      const dir = join(base, runId);
+      if (!/^run-[0-9a-f]{12}$/.test(runId) || !existsSync(join(dir, 'ledger.jsonl'))) {
+        err(`no run ${shown(runId)} to read a test batch from.`);
+        return 2;
+      }
+      if (!existsSync(join(dir, 'inputs.json'))) {
+        err(`${runId} is a fixture run. The fixtures are the test batch when you leave --run out.`);
+        return 2;
+      }
+      // Read even when this version is already approved, so a run made by another version is named as one.
+      const read = runBatch({ dir, run_id: runId, version: standing.version });
+      if (!standing.ok) batch = read;
+    }
+  } catch (error) {
+    err(error.code === undefined ? error.message : `${error.code}: ${error.message}`);
+    err('Nothing was recorded.');
+    return 1;
+  }
+
+  if (batch !== undefined) printBatch(out, batch, config.mode);
+
+  if (batch?.ok === false) {
+    err(`SYSTEM_TEST_FAILED: ${batch.results.filter((r) => !r.ok).length} result(s) are not what the test wanted, or no draft was written.`);
+    err('This version cannot be approved. Nothing was recorded.');
+    return 1;
+  }
+
+  if (standing.ok) {
+    out(`  ${standing.version} is already approved, by ${shown(standing.record.by)} at ${standing.record.at}.`);
+    out('  Nothing recorded; that approval stands until the system changes.');
+    return 0;
+  }
+
+  if (by === undefined) {
+    out('  Nothing recorded. To approve this system, put your name to it:');
+    out(`  node bin/signal-desk.mjs approve-system${runId === undefined ? '' : ` --run ${runId}`} --by <name>`);
+    return 0;
+  }
+
+  const written = appendSystemApproval(base, { mode: config.mode, by, at: now(), note: flagValue(args, '--note'), batch });
+  out(`  approved by ${shown(written.by)}`);
+  out(`  recorded in ${relative(cwd, systemApprovalsPath(base)) || systemApprovalsPath(base)}`);
+  out('');
+  out('  From now on a draft that passes every check goes through, and one that fails stops with a reason.');
+  out('  Change the config, a prompt, a rule or the model and everything stops until you approve again.');
+  out(`  Run it: node bin/signal-desk.mjs run${config.mode === 'live' ? ' --live' : ''}`);
+  return 0;
+}
+
 // --- queue / approve / reject -----------------------------------------------------------
 //
-// The approval workflow. `run` parks drafts, `queue` shows them, `approve` and `reject` record
+// Per-draft approval, the option. `run` parks drafts, `queue` shows them, `approve` and `reject` record
 // a human decision BOUND TO THE DRAFT'S CONTENT HASH, and the next `run` honours it.
 
 function latestRunDir(env, cwd) {
@@ -775,6 +972,16 @@ async function verbDecide(decision, { args, out, err, env, cwd, now }) {
   }
 
   const { draft } = resolved;
+
+  // In system mode an approval of one draft opens nothing, so recording one would tell a person they had
+  // released something they had not. A rejection still stops its lead in either mode.
+  const config = configFor(env, err);
+  if (config === null) return 2;
+  if (decision === 'approve' && config.queue.approval === SYSTEM) {
+    err('this tool approves the system once, not each draft. Use: node bin/signal-desk.mjs approve-system');
+    err(`To approve each draft instead, export ${APPROVAL_VARIABLE}=${PER_DRAFT}. Nothing was recorded.`);
+    return 2;
+  }
 
   // Deciding the same way twice is not an error and not news. Say so, record nothing, and exit
   // zero. Appending a duplicate would grow the store with lines that change nothing and make
@@ -969,10 +1176,14 @@ async function verbReplay({ args, out, err, env, cwd }) {
     }
   }
 
+  const config = configFor(env, err);
+  if (config === null) return 2;
   const replayed = inputs !== null
     ? buildReplayRun(inputs)
     : buildRun({
         fixtures: loadFixtures(),
+        config,
+        systemApprovals: loadSystemApprovals(runsDir(env, cwd)),
         // The decisions have to be layered in exactly as `run` layers them, or this re-execution
         // is not a re-execution of the same run. Omitting them rebuilt the run from the fixture
         // corpus alone, which produced the fixture-only run id and reported "the inputs or the
@@ -1075,7 +1286,7 @@ async function verbDashboard({ args, out, err, env, cwd }) {
   out(`  ${show(path)}`);
   out('');
   out('  Open it in a browser. It is one file, works offline, and fetches nothing.');
-  out('  It is a read-only view. Decisions are still made with: node bin/signal-desk.mjs approve <id>');
+  out('  It is a read-only view. Approvals are made at the command line.');
   return 0;
 }
 
@@ -1095,6 +1306,7 @@ async function verbDashboard({ args, out, err, env, cwd }) {
 
 const ACCEPTED_FLAGS = Object.freeze({
   run: ['--live', '--signals', '--max-leads', '--plan'],
+  'approve-system': ['--by', '--note', '--run'],
   queue: [],
   approve: ['--by', '--note'],
   reject: ['--by', '--note'],
@@ -1106,7 +1318,7 @@ const ACCEPTED_FLAGS = Object.freeze({
 });
 
 // Flags that take a value, so the value is not mistaken for a flag or for a positional argument.
-const FLAGS_WITH_VALUES = Object.freeze(['--signals', '--by', '--note', '--max-leads', '--rotation', '--at']);
+const FLAGS_WITH_VALUES = Object.freeze(['--signals', '--by', '--note', '--max-leads', '--rotation', '--at', '--run']);
 
 // EVERY TOKEN IS ACCOUNTED FOR. docs/CEILING-FINDINGS-SPEC.md, fix wave 1, B1.
 //
@@ -1117,6 +1329,7 @@ const FLAGS_WITH_VALUES = Object.freeze(['--signals', '--by', '--note', '--max-l
 // anything else refuses. What each verb takes in first place:
 const POSITIONAL = Object.freeze({
   run: null,
+  'approve-system': null,
   queue: null,
   dlq: null,
   inbound: null,
@@ -1256,6 +1469,8 @@ export async function main({
       // The transport is built here, on demand, because this module is the only one allowed to import
       // node-transport.mjs (test/no-network.test.mjs). A fixture tick and --plan never call it.
       return verbInbound({ ...context, makeTransport: () => httpTransport ?? nodeTransport() });
+    case 'approve-system':
+      return verbApproveSystem(context);
     case 'queue':
       return verbQueue(context);
     case 'approve':

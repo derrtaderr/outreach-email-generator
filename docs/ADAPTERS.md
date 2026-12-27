@@ -8,7 +8,7 @@ parent: docs/DESIGN.md §"Send boundary"
 
 # The sender adapter contract
 
-The design ends the pipeline at an approval queue, and says survivors "export through a
+The design ends the pipeline at the queue, and says survivors "export through a
 pluggable sender interface with one reference adapter". This is that interface.
 
 ## The rule that comes before the contract
@@ -51,8 +51,9 @@ remembers to write tests for it. Each of these is asserted for each adapter:
 | Rendering twice produces identical bytes | Replay compares exports between runs |
 | `render` does not mutate the lead | A later stage must see what earlier stages wrote |
 | The artifact is `dry_run: true` and never `sent: true` | The tool does not send |
-| The artifact carries `draft_hash` | The export is bound to the message a human approved |
+| The artifact carries `draft_hash` | The export is bound to the exact message that was checked |
 | The artifact carries `approved_by` | An export is attributable to a person |
+| The artifact carries `approval_scope` | `system` or `draft`, so nobody reads a system approval as a person having read this message |
 | `render` works with a context whose `fetch` throws | Structural proof it performs no I/O |
 | No `send`, `transmit`, `deliver`, `post` or `dispatch` method | Keeps a future adapter honest |
 

@@ -13,6 +13,7 @@ import { join } from 'node:path';
 
 import { main } from '../src/cli.mjs';
 import { T0 } from './helpers/inbound-world.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const ENV = { SIGNAL_DESK_HUBSPOT_TOKEN: 'pat-test', SIGNAL_DESK_SLACK_TOKEN: 'xoxb-test' };
 const ROTATION = { response_minutes: 30, pools: { 'ae-round-robin': [{ id: 'ana', hubspot_owner_id: '1001', slack_user_id: 'U0001' }] } };
@@ -26,7 +27,7 @@ async function box() {
     calls.push(`${options.method} ${url}`);
     return reply(200, { ok: true }, { 'x-oauth-scopes': 'chat:write,im:write,im:history' });
   };
-  const cli = (argv, extra = {}) => main({ argv, cwd, env: extra.env ?? {}, out: (l) => output.push(l), err: (l) => output.push(l), now: () => T0, httpTransport: transport });
+  const cli = (argv, extra = {}) => main({ argv, cwd, env: { ...PER_DRAFT_ENV, ...extra.env }, out: (l) => output.push(l), err: (l) => output.push(l), now: () => T0, httpTransport: transport });
   await cli(['run']);
   writeFileSync(join(cwd, 'inbound.json'), JSON.stringify(ROTATION));
   output.length = 0;

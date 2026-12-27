@@ -43,15 +43,19 @@ export class DecisionStoreError extends Error {
  * authorisations that may have been rewritten.
  */
 export function loadDecisionEntries(runsDir) {
-  const path = decisionsPath(runsDir);
+  return loadChained(decisionsPath(runsDir), 'decision store');
+}
+
+// One reader and one writer for both approval stores: this one and src/system-approval.mjs.
+export function loadChained(path, label) {
   if (!existsSync(path)) return [];
 
   const entries = parseLedger(readFileSync(path, 'utf8'));
   const chain = verifyChain(entries);
   if (!chain.ok) {
     throw new DecisionStoreError(
-      `the decision store at ${path} has a broken hash chain: ${chain.reason}. ` +
-        'It was edited after it was written, so no decision in it can be trusted.',
+      `the ${label} at ${path} has a broken hash chain: ${chain.reason}. ` +
+        'It was edited after it was written, so nothing in it can be trusted.',
     );
   }
   return entries;
@@ -83,17 +87,7 @@ export function appendDecision(runsDir, { draft_hash, lead_id, decision, by, at,
     throw new DecisionStoreError(`a decision must be approve or reject, not ${JSON.stringify(decision)}`);
   }
 
-  const existing = loadDecisionEntries(runsDir);
-  const ledger = new Ledger();
-  // Re-appending re-derives every hash, so a store that was tampered with cannot be extended
-  // into something that verifies. loadDecisionEntries has already refused that case; this is
-  // what makes the new head cover the whole history rather than just the new line.
-  for (const entry of existing) {
-    const { hash, prev, ...payload } = entry;
-    ledger.append(payload);
-  }
-
-  const written = ledger.append({
+  return appendChained(decisionsPath(runsDir), 'decision store', {
     ts: at,
     run_id,
     lead_id,
@@ -108,8 +102,16 @@ export function appendDecision(runsDir, { draft_hash, lead_id, decision, by, at,
     at,
     ...(note === undefined ? {} : { note }),
   });
+}
 
-  const path = decisionsPath(runsDir);
+export function appendChained(path, label, payload) {
+  const ledger = new Ledger();
+  // Re-appending re-derives every hash, so a store that was tampered with cannot be extended
+  // into something that verifies. loadChained has already refused that case; this is what makes
+  // the new head cover the whole history rather than just the new line.
+  for (const { hash, prev, ...existing } of loadChained(path, label)) ledger.append(existing);
+  const written = ledger.append(payload);
+
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, ledger.toJSONL());
 

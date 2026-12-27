@@ -131,6 +131,7 @@ export function eventsFromRun(base, runId) {
         score: artifact.score,
         citations: artifact.citations,
         approved_by: artifact.approved_by,
+        approval_scope: artifact.approval_scope,
       },
     });
   }

@@ -76,7 +76,9 @@ export function buildSlackMessage({ lead, rep, key, attempt, reassigned, contact
     `Company: ${company}`,
     `Contact: ${visible(lead.to, { keepNewlines: false })}`,
     `Band: ${visible(lead.band, { keepNewlines: false })} (score ${visible(String(lead.score), { keepNewlines: false })}), play ${visible(lead.play, { keepNewlines: false })}`,
-    `Draft approved by: ${visible(lead.approved_by, { keepNewlines: false })}`,
+    lead.approval_scope === 'system'
+      ? `System approved by: ${visible(lead.approved_by, { keepNewlines: false })}. Code checked this draft; no person has read it yet`
+      : `Draft approved by: ${visible(lead.approved_by, { keepNewlines: false })}`,
     ...(contactId === undefined ? [] : [`HubSpot contact: ${visible(String(contactId), { keepNewlines: false })}`]),
   ].join('\n');
 

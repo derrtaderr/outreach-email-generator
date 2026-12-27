@@ -14,14 +14,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { executeFixtureRun, loadFixtures } from '../src/runner.mjs';
+import { loadFixtures } from '../src/runner.mjs';
+import { approvedFixtureRun } from './helpers/approval.mjs';
 import { Ledger } from '../src/ledger.mjs';
 import { createContext, fixtureClock, recordedFetcher } from '../src/context.mjs';
 import { runPipeline } from '../src/kernel.mjs';
 import { pipeline, defaultConfig, FIXTURE_SECRET } from '../src/config.mjs';
 import { signPayload } from '../src/stages/ingest.mjs';
 
-const run = await executeFixtureRun();
+const run = await approvedFixtureRun();
 
 function entriesFor(leadId) {
   return run.ledger.entries().filter((e) => e.lead_id === leadId);
@@ -113,7 +114,7 @@ test('the duplicate leaves a ledger trail explaining why it was refused', () => 
 });
 
 test('exactly one draft was produced for the replayed pair, not two', () => {
-  const acmeLeadId = run.report.leads.find((l) => l.final_stage === 'handoff')?.lead_id;
+  const acmeLeadId = leadIdForSignal('sig-1001');
   const drafts = run.ledger
     .entries()
     .filter((e) => e.stage === 'draft' && e.lead_id === acmeLeadId && e.verdict === 'PASS');

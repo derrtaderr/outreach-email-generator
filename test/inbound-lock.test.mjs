@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Journal } from '../src/inbound/journal.mjs';
+import { PER_DRAFT_ENV } from './helpers/approval.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BIN = join(ROOT, 'bin', 'signal-desk.mjs');
@@ -25,7 +26,7 @@ let template;
 function sandbox() {
   if (template === undefined) {
     template = mkdtempSync(join(tmpdir(), 'signal-desk-lock-template-'));
-    const made = spawnSync(process.execPath, [BIN, 'run'], { cwd: template, encoding: 'utf8' });
+    const made = spawnSync(process.execPath, [BIN, 'run'], { cwd: template, encoding: 'utf8', env: { ...process.env, ...PER_DRAFT_ENV } });
     assert.equal(made.status, 0, made.stderr);
   }
   const cwd = mkdtempSync(join(tmpdir(), 'signal-desk-lock-'));

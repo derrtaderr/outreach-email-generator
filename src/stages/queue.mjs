@@ -1,39 +1,32 @@
 // Stage 7 — queue. The send boundary.
 //
-// Everything parks for a human by default. That is the reason this pipeline is safe to run
-// against a real list before anyone trusts it.
+// Nothing crosses it until a person has approved something. config.queue.approval says what:
 //
-// THE DECISION THIS STAGE EXISTS TO GET RIGHT: an approval binds to a DRAFT-CONTENT HASH,
-// never to a lead id.
+//   'system'     the default. A person approves the SYSTEM once: one hash over the config, the prompts,
+//                the rules and the model id (src/system-version.mjs). Every draft that reached this
+//                stage has passed every check, so under an approved version it goes through. In this
+//                mode nothing ever waits for a person. A draft goes through or stops with a reason code.
+//   'per-draft'  a person approves each draft.
 //
-// M1 keyed approvals by lead id, and the M1 review demonstrated what that buys: one recorded
-// approval released a SECOND draft the human had never seen, because the lead id had not
-// changed. "Approved" has to mean "approved THIS", and the only way to say THIS that a later
-// stage can check is to hash the message. See src/draft-hash.mjs and docs/M2-SPEC.md.
+// SYSTEM MODE, in order:
 //
-// Resolution order is the whole safety property, and it is:
+//   1. no approval on record for any version          -> refuse SYSTEM_NOT_APPROVED
+//   2. an approval, for a different version           -> refuse SYSTEM_VERSION_CHANGED
+//   3. a person rejected this draft, or this lead      -> refuse; a no outranks the system approval
+//   4. otherwise                                      -> pass, naming the version and who approved it
+//
+// PER-DRAFT MODE. An approval binds to a DRAFT-CONTENT HASH, never to a lead id. M1 keyed approvals by
+// lead id, and one recorded approval released a SECOND draft the human had never seen. "Approved" has
+// to mean "approved THIS". See src/draft-hash.mjs and docs/M2-SPEC.md. In order:
 //
 //   1. a decision bound to THIS draft's hash            -> honour it
 //   2. that decision's lead id disagrees with this lead -> refuse; a store was edited
 //   3. a decision exists for this LEAD but not this DRAFT -> park as APPROVAL_STALE
 //   4. nothing on record, or nothing interpretable      -> park as AWAITING_APPROVAL
-//
-// Step 3 is the M1 bug, closed. The human approved a draft, the draft changed, and the old
-// decision no longer covers it. It parks for a fresh look rather than refusing, because
-// nothing is wrong with the draft; what is missing is authorisation, which is the same thing
-// missing from a draft nobody has read yet. NEEDS_HUMAN is the verdict that says so, and the
-// safety property does not depend on the choice: a parked lead does not advance either way.
-//
-// The earned-autonomy hook exists here and ships disabled, per the design's send boundary.
-// Enabling it requires config.queue.autonomy.enabled === true, an explicit opt-in that the
-// repo's own default config does not contain and a test pins.
 
 import { pass, refuse, needsHuman } from '../contract.mjs';
 import { computeDraftHash } from '../draft-hash.mjs';
-
-function autonomyEnabled(config) {
-  return config.autonomy?.enabled === true;
-}
+import { approvalMode, standingApproval, SYSTEM } from '../approval.mjs';
 
 function decisionsIn(config) {
   const approvals = config.approvals;
@@ -71,6 +64,70 @@ function decisionEntry(bound, draftHash, verdict, code, verb) {
   };
 }
 
+function rejected(bound, draftHash, parked) {
+  return refuse({
+    reason: 'REJECTED_BY_HUMAN',
+    detail: `${bound.by} rejected draft ${draftHash} at ${bound.at}${bound.note ? `: ${bound.note}` : ''}`,
+    output: { ...parked, approval: bound },
+    evidence_refs: [`draft:${draftHash}`],
+    entries: [decisionEntry(bound, draftHash, 'REFUSE', 'REJECTED_BY_HUMAN', 'rejected')],
+  });
+}
+
+function leadMismatch(bound, draftHash, lead, parked) {
+  return refuse({
+    reason: 'APPROVAL_LEAD_MISMATCH',
+    detail:
+      `a decision bound to ${draftHash} names lead ${bound.lead_id}, and this lead is ` +
+      `${lead.lead_id}; a decision about someone else does not release this draft`,
+    output: parked,
+  });
+}
+
+function decideBySystem({ standing, decisions, draftHash, lead, held }) {
+  const evidence_refs = [`draft:${draftHash}`, `system:${standing.version}`];
+  const stop = (reason, detail) => refuse({ reason, detail, output: held, evidence_refs });
+
+  if (!standing.ok) return stop(standing.code, standing.detail);
+
+  const bound = decisions.findLast((record) => record?.draft_hash === draftHash);
+  if (bound?.lead_id !== undefined && bound.lead_id !== lead.lead_id) return leadMismatch(bound, draftHash, lead, held);
+  if (bound?.decision === 'reject') return rejected(bound, draftHash, held);
+  if (bound !== undefined && bound.decision !== 'approve') {
+    return stop('DECISION_UNREADABLE', `recorded decision "${bound.decision}" on this draft is not one this stage recognises`);
+  }
+
+  // A no about this person on an earlier wording. In per-draft mode it would park for a fresh look. Here
+  // nobody is going to look, so sending the same person a reworded draft would overrule the no in silence.
+  const latest = decisions.findLast((record) => record?.lead_id === lead.lead_id);
+  if (latest?.decision === 'reject') {
+    return stop(
+      'LEAD_REJECTED_EARLIER',
+      `${latest.by} rejected draft ${latest.draft_hash} for this lead at ${latest.at}; a reworded draft does not undo that`,
+    );
+  }
+
+  const { by, at } = standing.record;
+  return pass({
+    output: {
+      ...held,
+      approval: { scope: SYSTEM, decision: 'approve', draft_hash: draftHash, lead_id: lead.lead_id, system_version: standing.version, by, at },
+    },
+    evidence_refs,
+    // Actor stays `system`. A person approved the version, and no person read this draft.
+    entries: [{
+      verdict: 'PASS',
+      reason_codes: ['SYSTEM_APPROVED'],
+      evidence_refs,
+      detail: `every check passed under ${standing.version}, which ${by} approved at ${at}`,
+      system_version: standing.version,
+      draft_hash: draftHash,
+      by,
+      at,
+    }],
+  });
+}
+
 export const queue = {
   name: 'queue',
 
@@ -78,8 +135,12 @@ export const queue = {
     const config = ctx.config.queue ?? {};
     let decisions;
     let draftHash;
+    let mode;
+    let standing;
 
     try {
+      mode = approvalMode(config);
+      if (mode === SYSTEM) standing = standingApproval(config.system);
       decisions = decisionsIn(config);
       draftHash = computeDraftHash(lead.draft);
     } catch (error) {
@@ -101,11 +162,13 @@ export const queue = {
     }
 
     const queueState = {
-      autonomy_enabled: autonomyEnabled(config),
+      approval: mode,
       owner: lead.route.owner,
       draft_hash: draftHash,
     };
     const parked = { ...lead, queue: queueState, draft_hash: draftHash };
+
+    if (mode === SYSTEM) return decideBySystem({ standing, decisions, draftHash, lead, held: parked });
 
     // findLast, not find: the decision store is append-only, so a human who changes their mind
     // leaves both decisions on record and the LATEST one is the one that binds. The superseded
@@ -117,13 +180,7 @@ export const queue = {
       // leads have different recipients and so different hashes. It does not make a hand-edited
       // store harmless, so the lead binding is checked as well as recorded.
       if (bound.lead_id !== undefined && bound.lead_id !== lead.lead_id) {
-        return refuse({
-          reason: 'APPROVAL_LEAD_MISMATCH',
-          detail:
-            `a decision bound to ${draftHash} names lead ${bound.lead_id}, and this lead is ` +
-            `${lead.lead_id}; a decision about someone else does not release this draft`,
-          output: parked,
-        });
+        return leadMismatch(bound, draftHash, lead, parked);
       }
 
       if (bound.decision === 'approve') {
@@ -134,15 +191,7 @@ export const queue = {
         });
       }
 
-      if (bound.decision === 'reject') {
-        return refuse({
-          reason: 'REJECTED_BY_HUMAN',
-          detail: `${bound.by} rejected draft ${draftHash} at ${bound.at}${bound.note ? `: ${bound.note}` : ''}`,
-          output: { ...parked, approval: bound },
-          evidence_refs: [`draft:${draftHash}`],
-          entries: [decisionEntry(bound, draftHash, 'REFUSE', 'REJECTED_BY_HUMAN', 'rejected')],
-        });
-      }
+      if (bound.decision === 'reject') return rejected(bound, draftHash, parked);
 
       // A decision nobody can interpret. Parks. Guessing what a human meant is exactly the
       // move this stage exists to prevent.
